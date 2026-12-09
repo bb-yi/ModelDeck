@@ -5,49 +5,57 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from 'react';
 import {
-  Settings,
-  PanelRight,
-  PanelsTopLeft,
-  Minus,
-  Square,
-  Copy,
-  FilePlus2,
   Box,
   Boxes,
-  Check,
   ChevronLeft,
   ChevronRight,
   Crosshair,
-  FileBox,
   FolderOpen,
-  Grid2X2,
-  Hexagon,
   Layers3,
   LoaderCircle,
-  PanelLeftClose,
   PanelLeftOpen,
+  PanelRight,
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward,
+  ZoomIn,
+  ZoomOut,
+  Maximize,
+  Minus,
+  Copy,
+  Square,
   Search,
-  Triangle,
+  Settings,
+  Plus,
   X,
   AlertTriangle,
+  PanelsTopLeft,
+  Eye,
+  EyeOff,
+  Video,
+  Hand,
+  Orbit,
+  Scan,
+  Grid2X2,
+  ChevronDown,
 } from 'lucide-react';
-import { Inspector } from './Inspector';
+import { Inspector, type InspectorTab } from './Inspector';
 import type { ModelInfo } from './inspect';
 import { surfaceNames } from './matcap';
-import type { ImperativePanelHandle } from 'react-resizable-panels';
 import { browse, fileType, sortedModels } from './library';
 import { loadAsset, type Appearance, type Library } from './assets';
-import { backdrops, disposeModel, Stage, type Backdrop } from './stage';
 import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-  Tip,
-  Tips,
-} from './ui';
-
+  Stage,
+  disposeModel,
+  backdrops,
+  type Backdrop,
+  type CameraView,
+} from './stage';
+import { Tip, Tips } from './ui';
 type Message = (e: MessageEvent) => void;
 interface Bridge {
   postMessage(m: string): void;
@@ -57,7 +65,7 @@ interface Bridge {
 }
 const bridge = (window as Window & { chrome?: { webview?: Bridge } }).chrome
   ?.webview;
-const shades = { dark: '深灰', mid: '中灰', light: '浅灰' };
+
 function pref<T extends string>(
   key: string,
   choices: readonly T[],
@@ -75,17 +83,21 @@ function IconButton({
   label,
   onClick,
   children,
-  active = false,
+  active,
+  disabled = false,
 }: {
   label: string;
   onClick: () => void;
   children: React.ReactNode;
   active?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <Tip label={label}>
       <button
         aria-label={label}
+        disabled={disabled}
+        aria-pressed={active}
         className={'icon-button ' + (active ? 'active' : '')}
         onClick={onClick}
       >
@@ -97,9 +109,21 @@ function IconButton({
 
 export default function App() {
   const [settings, setSettings] = useState(false),
-    [inspecting, setInspecting] = useState(false),
+    [inspecting, setInspecting] = useState(() => window.innerWidth >= 880),
     [multi, setMulti] = useState(false),
     [maximized, setMaximized] = useState(false);
+  const [view, setView] = useState<CameraView>('perspective'),
+    [pan, setPan] = useState(false),
+    [zoom, setZoom] = useState(100),
+    [tab, setTab] = useState<InspectorTab>('display'),
+    [clip, setClip] = useState(0),
+    [playing, setPlaying] = useState(false),
+    [time, setTime] = useState(0),
+    [bones, setBones] = useState(false),
+    [strength, setStrength] = useState(0.65),
+    [expanded, setExpanded] = useState(false),
+    [hidden, setHidden] = useState<string[]>([]);
+  const cube = useRef<HTMLDivElement>(null);
   const [wire, setWire] = useState(
     () =>
       localStorage.getItem('overlay-wire') === 'on' ||
@@ -125,8 +149,8 @@ export default function App() {
     localStorage.setItem('overlay-wire', wire ? 'on' : 'off');
   }, [wire]);
   useEffect(() => {
-    stage.current?.setMulti(multi);
-  }, [multi]);
+    stage.current?.setView(view, multi);
+  }, [multi, view]);
   const [association, setAssociation] = useState({ text: '', busy: false });
   const [lib, setLib] = useState<Library | null>(null),
     [selected, select] = useState(''),
@@ -135,7 +159,7 @@ export default function App() {
     pref('mode', Object.keys(surfaceNames) as Appearance[], 'material'),
   );
   const [back, setBack] = useState<Backdrop>(() =>
-    pref('background', ['dark', 'mid', 'light'], 'mid'),
+    pref('background', Object.keys(backdrops) as Backdrop[], 'studio'),
   );
   const [grid, setGrid] = useState(
     () => localStorage.getItem('grid') !== 'off',
@@ -149,8 +173,7 @@ export default function App() {
     [dragging, setDragging] = useState(false),
     [fade, setFade] = useState({ top: false, bottom: false });
   const [gpuError, setGpuError] = useState('');
-  const panel = useRef<ImperativePanelHandle>(null),
-    list = useRef<HTMLDivElement>(null),
+  const list = useRef<HTMLDivElement>(null),
     search = useRef<HTMLInputElement>(null),
     host = useRef<HTMLDivElement>(null),
     stage = useRef<Stage | null>(null);
@@ -180,8 +203,7 @@ export default function App() {
     [visible, selected],
   );
   const togglePanel = useCallback(() => {
-    if (panel.current?.isCollapsed()) panel.current.expand();
-    else panel.current?.collapse();
+    setCollapsed((v) => !v);
   }, []);
   const open = useCallback((kind: 'file' | 'folder') => {
     if (bridge) bridge.postMessage(kind);
@@ -217,6 +239,11 @@ export default function App() {
   useLayoutEffect(() => {
     try {
       stage.current = new Stage(host.current!);
+      stage.current.onTime = setTime;
+      stage.current.onZoom = setZoom;
+      stage.current.onOrientation = (rotation) => {
+        if (cube.current) cube.current.style.transform = rotation;
+      };
     } catch (e) {
       setGpuError('三维视口初始化失败 · ' + String(e));
     }
@@ -241,6 +268,12 @@ export default function App() {
     const scene = stage.current,
       request = new AbortController();
     setError('');
+    setTime(0);
+    setPlaying(false);
+    setClip(0);
+    setBones(false);
+    setHidden([]);
+    setExpanded(false);
     setStats(null);
     setMissing([]);
     setDetail(false);
@@ -278,7 +311,7 @@ export default function App() {
       }
       if (e.ctrlKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        panel.current?.expand();
+        setCollapsed(false);
         requestAnimationFrame(() => search.current?.focus());
         return;
       }
@@ -340,10 +373,53 @@ export default function App() {
   }, [selected, query]);
   const folderName =
     lib?.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? lib?.folder;
+  const duration = stats?.clips[clip]?.duration ?? 0;
+  const seek = (v: number) => {
+    stage.current?.play(false);
+    setPlaying(false);
+    stage.current?.seek(v);
+  };
+  const play = () => {
+    stage.current?.play(!playing);
+    setPlaying(!playing);
+  };
+  const camera = (v: CameraView) => {
+    setView(v);
+    setMulti(false);
+  };
+  const navigate = (enablePan: boolean) => {
+    setPan(enablePan);
+    stage.current?.setPan(enablePan);
+  };
+  const showInspector = (t: InspectorTab) => {
+    setTab(t);
+    setInspecting(true);
+  };
+  const pickPart = (uuid: string) => {
+    const hide = !hidden.includes(uuid);
+    stage.current?.partVisible(uuid, !hide);
+    setHidden((h) => (hide ? [...h, uuid] : h.filter((x) => x !== uuid)));
+  };
+  const [panelSize, setPanelSize] = useState(
+    () => Number(localStorage.getItem('sidebar-width')) || 0,
+  );
+  const appStyle = {
+    '--side-w': panelSize ? `clamp(155px, ${panelSize}px, 30vw)` : undefined,
+  } as CSSProperties;
+  const resizeSidebar = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
   return (
-    <Tips delayDuration={350}>
+    <Tips delayDuration={300}>
+      {' '}
       <main
-        className="app"
+        style={appStyle}
+        className={
+          'app ' +
+          (collapsed ? 'left-closed ' : '') +
+          (inspecting ? '' : 'right-closed ') +
+          (multi ? 'multi ' : '')
+        }
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes('Files')) {
             e.preventDefault();
@@ -361,379 +437,542 @@ export default function App() {
           if (f && bridge) bridge.postMessageWithAdditionalObjects('drop', [f]);
         }}
       >
-        <ResizablePanelGroup
-          direction="horizontal"
-          autoSaveId="modeldeck-layout-v1"
-          className="workspace"
-        >
-          <ResizablePanel
-            ref={panel}
-            defaultSize={23}
-            minSize={16}
-            maxSize={42}
-            collapsible
-            collapsedSize={0}
-            onCollapse={() => setCollapsed(true)}
-            onExpand={() => setCollapsed(false)}
-          >
-            <aside>
-              <div className="rail-title drag">
-                <Layers3 size={17} />
-                <b>ModelDeck</b>
+        <div
+          className="stage"
+          ref={host}
+          tabIndex={-1}
+          onPointerDown={() => host.current?.focus()}
+        />
+        {multi && file && (
+          <div className="view-quads">
+            {['透视', '正视', '右视', '顶视'].map((v) => (
+              <div key={v}>
+                <span>{v}</span>
               </div>
-              <div className="side-heading">
-                <IconButton label="打开文件夹" onClick={() => open('folder')}>
-                  <FolderOpen size={16} />
-                </IconButton>
-                <strong title={lib?.folder}>{folderName || '文件目录'}</strong>
-                <IconButton label="打开文件" onClick={() => open('file')}>
-                  <FilePlus2 size={16} />
-                </IconButton>
-                <IconButton label="收起文件栏" onClick={togglePanel}>
-                  <PanelLeftClose size={16} />
-                </IconButton>
-              </div>
-              <label className="search">
-                <Search size={15} />
-                <input
-                  ref={search}
-                  aria-label="搜索文件"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="搜索文件"
-                />
-                {query ? (
-                  <button aria-label="清空搜索" onClick={() => setQuery('')}>
-                    <X size={13} />
-                  </button>
-                ) : (
-                  <kbd>Ctrl K</kbd>
-                )}
-              </label>
+            ))}
+          </div>
+        )}
+        <header className="studio-bar drag">
+          <div className="identity">
+            <span className="brand-mark">
+              <Box size={19} />
+            </span>
+            <b>ModelDeck</b>
+          </div>
+          <i className="rule" />
+          <div className="breadcrumb">
+            <div>
+              <span>{folderName ?? '模型'}</span>
+              <em>/</em>
+              <strong title={selected}>{selected || '工作区'}</strong>
+            </div>
+            {file && <small>{sizeText(file.size)}</small>}
+          </div>
+          <div className="bar-center">
+            <div className="segments surfaces">
+              <button
+                aria-pressed={mode === 'material'}
+                onClick={() => setMode('material')}
+              >
+                材质
+              </button>
+              <button
+                aria-pressed={mode === 'solid'}
+                onClick={() => setMode('solid')}
+              >
+                实体
+              </button>
+              <button
+                aria-pressed={!['material', 'solid'].includes(mode)}
+                onClick={() => {
+                  if (['material', 'solid'].includes(mode)) setMode('clay');
+                  showInspector('display');
+                }}
+              >
+                MatCap
+              </button>
+              <button
+                aria-pressed={wire}
+                aria-label="叠加线框"
+                onClick={() => setWire(!wire)}
+              >
+                线框
+              </button>
+            </div>
+            <div className="segments navigation">
+              <button aria-pressed={!pan} onClick={() => navigate(false)}>
+                <Orbit size={14} />
+                环绕
+              </button>
+              <button aria-pressed={pan} onClick={() => navigate(true)}>
+                <Hand size={14} />
+                平移
+              </button>
+              <button onClick={() => stage.current?.focus()}>
+                <Scan size={14} />
+                取景
+              </button>
+            </div>
+          </div>
+          <div className="bar-actions">
+            <button
+              className="search-shortcut"
+              aria-label="搜索文件"
+              onClick={() => {
+                setCollapsed(false);
+                requestAnimationFrame(() => search.current?.focus());
+              }}
+            >
+              <Search size={15} />
+              <span>搜索</span>
+            </button>
+            <button className="primary" onClick={() => open('file')}>
+              <Plus size={15} />
+              打开文件
+            </button>
+            <button
+              className="open-folder"
+              aria-label="打开文件夹"
+              onClick={() => open('folder')}
+            >
+              <FolderOpen size={15} />
+              <span>文件夹</span>
+            </button>
+          </div>{' '}
+          <div className="window-actions">
+            <button
+              aria-label="最小化"
+              onClick={() => bridge?.postMessage('window:minimize')}
+            >
+              <Minus size={14} />
+            </button>
+            <button
+              aria-label={maximized ? '还原窗口' : '最大化'}
+              onClick={() => bridge?.postMessage('window:maximize')}
+            >
+              {maximized ? <Copy size={13} /> : <Square size={13} />}
+            </button>
+            <button
+              aria-label="关闭窗口"
+              onClick={() => bridge?.postMessage('window:close')}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </header>
+        {!collapsed ? (
+          <aside className="side card">
+            <div className="card-heading">
+              <h2>资源浏览</h2>
+              <IconButton
+                label="收起文件栏"
+                onClick={() => {
+                  togglePanel();
+                  if (innerWidth < 680) setInspecting(false);
+                }}
+              >
+                <ChevronLeft size={15} />
+              </IconButton>
+            </div>
+            <label className="search">
+              <Search size={15} />
+              <input
+                ref={search}
+                aria-label="搜索目录文件"
+                placeholder="搜索模型…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              {query ? (
+                <button aria-label="清空搜索" onClick={() => setQuery('')}>
+                  <X size={12} />
+                </button>
+              ) : (
+                <kbd>Ctrl K</kbd>
+              )}
+            </label>
+            <div className="library-section">
               <div className="list-heading">
-                <span>模型文件</span>
-                <span>{visible.length}</span>
+                <Layers3 size={14} />
+                <b title={lib?.folder}>{folderName || '模型目录'}</b>
+                <small>{files.length}</small>
               </div>
               <div
+                ref={list}
                 className={
-                  'list-shell ' +
+                  'file-list ' +
                   (fade.top ? 'more-above ' : '') +
                   (fade.bottom ? 'more-below' : '')
                 }
+                onScroll={checkFade}
               >
-                <div ref={list} onScroll={checkFade} className="file-list">
-                  {visible.map((name) => (
-                    <button
-                      className="file-row"
-                      key={name}
-                      title={name}
-                      aria-current={name === selected}
-                      onClick={() => {
-                        setSettings(false);
-                        select(name);
-                        host.current?.focus();
-                      }}
+                {visible.map((n) => (
+                  <div key={n}>
+                    <div
+                      className={
+                        'file-line ' + (n === selected ? 'selected' : '')
+                      }
                     >
-                      <FileBox size={17} />
-                      <span className="file-name">
-                        <bdi>{name.slice(0, name.lastIndexOf('.'))}</bdi>
-                      </span>
-                      <small>{fileType(name).toUpperCase()}</small>
-                    </button>
-                  ))}
-                  {!visible.length && (
-                    <p className="list-empty">
-                      {query
-                        ? '没有匹配的文件'
-                        : lib
-                          ? '此目录没有支持的模型'
-                          : '尚未打开目录'}
-                    </p>
-                  )}
-                </div>
+                      <button
+                        disabled={n !== selected || !stats?.parts.length}
+                        className="disclose"
+                        aria-label="查看模型部件"
+                        aria-expanded={n === selected && expanded}
+                        onClick={() => setExpanded(!expanded)}
+                      >
+                        {n === selected && expanded ? (
+                          <ChevronDown size={13} />
+                        ) : (
+                          <ChevronRight size={13} />
+                        )}
+                      </button>
+                      <button
+                        className="file-row"
+                        title={n}
+                        aria-current={n === selected}
+                        onClick={() => {
+                          select(n);
+                          setSettings(false);
+                          host.current?.focus();
+                        }}
+                      >
+                        <Box size={15} />
+                        <span className="file-name">
+                          <bdi>{n.slice(0, n.lastIndexOf('.'))}</bdi>
+                        </span>
+                        <small>{fileType(n).toUpperCase()}</small>
+                      </button>
+                    </div>
+                    {n === selected &&
+                      expanded &&
+                      stats?.parts.map((p, i) => (
+                        <button
+                          className="part-row"
+                          key={p.uuid}
+                          aria-label={'切换显示 ' + p.name}
+                          aria-pressed={!hidden.includes(p.uuid)}
+                          onClick={() => pickPart(p.uuid)}
+                        >
+                          {hidden.includes(p.uuid) ? (
+                            <EyeOff size={13} />
+                          ) : (
+                            <Eye size={13} />
+                          )}
+                          <span>{p.name || '部件 ' + (i + 1)}</span>
+                        </button>
+                      ))}
+                  </div>
+                ))}
+                {!visible.length && (
+                  <p className="quiet">
+                    {query
+                      ? '没有匹配的文件'
+                      : lib
+                        ? '此目录没有支持的模型'
+                        : '尚未打开目录'}
+                  </p>
+                )}
               </div>
+            </div>
+            <div className="side-foot">
               <button
                 className="settings-entry"
                 aria-pressed={settings}
                 onClick={() => setSettings((v) => !v)}
               >
-                <Settings size={17} />
+                <Settings size={15} />
                 设置
               </button>
-            </aside>
-          </ResizablePanel>
-          <ResizableHandle />
-          <ResizablePanel minSize={52}>
-            <section className="viewer">
-              <div className="view-heading drag">
-                {collapsed && (
-                  <IconButton label="展开文件栏" onClick={togglePanel}>
-                    <PanelLeftOpen size={17} />
-                  </IconButton>
-                )}
-                <Box size={17} />
-                <strong title={selected}>
-                  {settings ? '设置' : selected || '模型视口'}
-                </strong>
-                <span className="grow" />
-                {file && (
-                  <span className="file-size">{sizeText(file.size)}</span>
-                )}
-                {file && !settings && (
-                  <IconButton
-                    label="模型信息"
-                    active={inspecting}
-                    onClick={() => setInspecting((v) => !v)}
-                  >
-                    <PanelRight size={16} />
-                  </IconButton>
-                )}
-                <div className="window-actions">
-                  <button
-                    aria-label="最小化"
-                    onClick={() => bridge?.postMessage('window:minimize')}
-                  >
-                    <Minus size={14} />
-                  </button>
-                  <button
-                    aria-label={maximized ? '还原窗口' : '最大化'}
-                    onClick={() => bridge?.postMessage('window:maximize')}
-                  >
-                    {maximized ? <Copy size={13} /> : <Square size={13} />}
-                  </button>
-                  <button
-                    aria-label="关闭窗口"
-                    onClick={() => bridge?.postMessage('window:close')}
-                  >
-                    <X size={16} />
-                  </button>
-                </div>
+              <span>
+                {index + 1} / {files.length}
+              </span>
+            </div>
+            <button
+              className="resize-side"
+              aria-label="调整文件栏宽度"
+              onPointerDown={resizeSidebar}
+              onPointerMove={(e) => {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  const side = e.currentTarget.parentElement!;
+                  setPanelSize(
+                    Math.round(
+                      Math.max(
+                        155,
+                        Math.min(innerWidth * 0.3, e.clientX - side.offsetLeft),
+                      ),
+                    ),
+                  );
+                }
+              }}
+              onPointerUp={() =>
+                localStorage.setItem('sidebar-width', String(panelSize))
+              }
+            />
+          </aside>
+        ) : (
+          <button
+            className="restore-side card"
+            aria-label="展开文件栏"
+            onClick={togglePanel}
+          >
+            <PanelLeftOpen size={17} />
+          </button>
+        )}
+        {inspecting ? (
+          <Inspector
+            info={stats}
+            stage={stage.current}
+            tab={tab}
+            setTab={setTab}
+            close={() => setInspecting(false)}
+            mode={mode}
+            setMode={setMode}
+            grid={grid}
+            setGrid={setGrid}
+            wire={wire}
+            setWire={setWire}
+            back={back}
+            setBack={setBack}
+            strength={strength}
+            setStrength={(v) => {
+              setStrength(v);
+              stage.current?.setLight(v);
+            }}
+            view={view}
+            setView={camera}
+            multi={multi}
+            setMulti={setMulti}
+            clip={clip}
+            setClip={(i) => {
+              setClip(i);
+              stage.current?.selectClip(i);
+              setPlaying(false);
+              setTime(0);
+            }}
+            time={time}
+            bones={bones}
+            setBones={(v) => {
+              stage.current?.setBones(v);
+              setBones(v);
+            }}
+            pause={() => {
+              stage.current?.play(false);
+              setPlaying(false);
+            }}
+          />
+        ) : (
+          <button
+            className="restore-inspector card"
+            aria-label="模型信息"
+            onClick={() => {
+              if (innerWidth < 680) setCollapsed(true);
+              setInspecting(true);
+            }}
+          >
+            <PanelRight size={17} />
+          </button>
+        )}
+        {file && (
+          <>
+            <div className="orientation" title="相机朝向">
+              <div ref={cube} className="cube">
+                {['前', '后', '右', '左', '顶', '底'].map((n, i) => (
+                  <span className={'face f' + i} key={n}>
+                    {n}
+                  </span>
+                ))}
               </div>
-              {settings && (
-                <section className="settings-page">
-                  <h1>设置</h1>
-                  <h3>外观</h3>
-                  <label className="setting-row">
-                    界面主题
-                    <select
-                      aria-label="界面主题"
-                      value={theme}
-                      onChange={(e) => setTheme(e.target.value as typeof theme)}
-                    >
-                      <option value="system">跟随系统</option>
-                      <option value="light">日间模式</option>
-                      <option value="dark">夜间模式</option>
-                    </select>
-                  </label>
-                  <h3>文件关联</h3>
-                  <div className="setting-row">
-                    <div>
-                      默认模型查看器<small>FBX、GLB、glTF、OBJ、STL、PLY</small>
-                    </div>
-                    <button
-                      disabled={association.busy}
-                      onClick={() => {
-                        setAssociation({
-                          text: '正在检查模型关联…',
-                          busy: true,
-                        });
-                        bridge?.postMessage('defaultModels');
-                      }}
-                    >
-                      设为默认查看器
-                    </button>
+            </div>
+            <div className="view-tools card">
+              <IconButton
+                label="重新取景 (F)"
+                onClick={() => stage.current?.focus()}
+              >
+                <Crosshair size={16} />
+              </IconButton>
+              <IconButton
+                label="三视图"
+                active={multi}
+                onClick={() => setMulti(!multi)}
+              >
+                <PanelsTopLeft size={16} />
+              </IconButton>
+              <IconButton
+                label="地面网格"
+                active={grid}
+                onClick={() => setGrid(!grid)}
+              >
+                <Grid2X2 size={16} />
+              </IconButton>
+            </div>
+          </>
+        )}
+        {(!file || phase || error || gpuError) && (
+          <div className="overlay-center">
+            <div className="center-card">
+              {gpuError || error ? (
+                <>
+                  <AlertTriangle />
+                  <h2>无法显示模型</h2>
+                  <p>{gpuError || error}</p>
+                </>
+              ) : phase ? (
+                <>
+                  <LoaderCircle className="spin" />
+                  <p>{phase}</p>
+                </>
+              ) : (
+                <>
+                  <div className="empty-mark">
+                    <Boxes size={35} strokeWidth={1.3} />
                   </div>
-                  {association.text && <p role="status">{association.text}</p>}
-                  <button
-                    className="back-view"
-                    onClick={() => setSettings(false)}
-                  >
-                    返回模型视口
+                  <h2>{lib ? '此目录没有模型' : '打开一个模型'}</h2>
+                  <p>将模型或文件夹拖到此处</p>
+                  <button className="empty-open" onClick={() => open('file')}>
+                    选择文件
+                    <ChevronRight size={14} />
                   </button>
-                </section>
+                  <small>FBX · GLB · glTF · OBJ · STL · PLY</small>
+                </>
               )}
-              <div className={'view-content ' + (settings ? 'parked' : '')}>
-                <div className="stage-wrap">
-                  <div
-                    className="stage"
-                    ref={host}
-                    tabIndex={-1}
-                    onPointerDown={() => host.current?.focus()}
-                  />
-                  {multi && file && (
-                    <div className="view-quads">
-                      {['透视', '正视', '右视', '顶视'].map((n) => (
-                        <div key={n}>
-                          <span>{n}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {file && (
-                    <div className="mode-tools">
-                      <select
-                        value={mode}
-                        aria-label="视口材质"
-                        onChange={(e) => setMode(e.target.value as Appearance)}
-                      >
-                        {Object.entries(surfaceNames).map(([key, label]) => (
-                          <option value={key} key={key}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        className="overlay-switch"
-                        aria-pressed={wire}
-                        aria-label="叠加线框"
-                        onClick={() => setWire((v) => !v)}
-                      >
-                        <Hexagon size={14} />
-                        线框
-                      </button>
-                      <button
-                        className="overlay-switch"
-                        aria-pressed={multi}
-                        aria-label="三视图"
-                        onClick={() => setMulti((v) => !v)}
-                      >
-                        <PanelsTopLeft size={15} />
-                        三视图
-                      </button>
-                      <span className="tool-rule" />
-                      <IconButton
-                        label="重新取景 (F)"
-                        onClick={() => stage.current?.focus()}
-                      >
-                        <Crosshair size={17} />
-                      </IconButton>
-                    </div>
-                  )}
-                  {(!file || phase || error || gpuError) && (
-                    <div className="overlay-center">
-                      <div className="center-card">
-                        {gpuError || error ? (
-                          <>
-                            <AlertTriangle />
-                            <h2>无法显示模型</h2>
-                            <p>{gpuError || error}</p>
-                          </>
-                        ) : phase ? (
-                          <>
-                            <LoaderCircle className="spin" />
-                            <p>{phase}</p>
-                          </>
-                        ) : (
-                          <>
-                            <div className="empty-mark">
-                              <Boxes size={35} strokeWidth={1.3} />
-                            </div>
-                            <h2>{lib ? '此目录没有模型' : '打开一个模型'}</h2>
-                            <p>将模型或文件夹拖到此处</p>
-                            <button
-                              className="empty-open"
-                              onClick={() => open('file')}
-                            >
-                              选择文件
-                              <ChevronRight size={14} />
-                            </button>
-                            <small>FBX · GLB · glTF · OBJ · STL · PLY</small>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                  <div className="stage-bottom">
-                    <div className="backgrounds" aria-label="视口背景">
-                      {(Object.keys(backdrops) as Backdrop[]).map((key) => (
-                        <Tip label={shades[key] + '背景'} key={key}>
-                          <button
-                            className="swatch"
-                            aria-label={shades[key] + '背景'}
-                            aria-pressed={key === back}
-                            style={{ background: backdrops[key] }}
-                            onClick={() => setBack(key)}
-                          >
-                            {key === back && (
-                              <Check
-                                size={11}
-                                color={key === 'light' ? '#222' : 'white'}
-                              />
-                            )}
-                          </button>
-                        </Tip>
-                      ))}
-                      <span className="tool-rule" />
-                      <IconButton
-                        label="地面网格"
-                        active={grid}
-                        onClick={() => setGrid(!grid)}
-                      >
-                        <Grid2X2 size={14} />
-                      </IconButton>
-                    </div>
-                  </div>
+            </div>
+          </div>
+        )}
+
+        {file && (
+          <div className="dock-zone">
+            <div className="status">
+              <span className="geometry">
+                {stats
+                  ? stats.points
+                    ? stats.points.toLocaleString() + ' 点'
+                    : stats.triangles.toLocaleString() + ' 三角面'
+                  : phase}
+              </span>
+              {!!missing.length && (
+                <button className="warning" onClick={() => setDetail(!detail)}>
+                  <AlertTriangle size={12} />
+                  缺少 {missing.length} 项资源
+                </button>
+              )}
+              {detail && (
+                <div className="missing card">
+                  {missing.map((m) => (
+                    <div key={m}>{m}</div>
+                  ))}
                 </div>
-                {inspecting && stats && stage.current && (
-                  <Inspector
-                    key={selected}
-                    info={stats}
-                    stage={stage.current}
-                    name={selected}
-                    close={() => setInspecting(false)}
-                  />
-                )}
+              )}
+            </div>
+            <footer className="dock card">
+              <IconButton
+                label="上一个模型"
+                disabled={visible.length < 2}
+                onClick={() => flip(-1)}
+              >
+                <SkipBack size={15} />
+              </IconButton>
+              <IconButton
+                label={playing ? '暂停' : '播放'}
+                disabled={!duration}
+                onClick={play}
+              >
+                {playing ? <Pause size={16} /> : <Play size={16} />}
+              </IconButton>
+              <IconButton
+                label="下一个模型"
+                disabled={visible.length < 2}
+                onClick={() => flip(1)}
+              >
+                <SkipForward size={15} />
+              </IconButton>
+              <input
+                aria-label="动画时间"
+                type="range"
+                min="0"
+                max={duration || 1}
+                step="0.001"
+                value={time}
+                disabled={!duration}
+                onChange={(e) => seek(+e.target.value)}
+              />
+              <output>{time.toFixed(2)} s</output>
+              <i className="rule" />
+              <IconButton
+                label="缩小视图"
+                onClick={() => stage.current?.zoomBy(1 / 1.2)}
+              >
+                <ZoomOut size={15} />
+              </IconButton>
+              <span className="percent">{zoom}%</span>
+              <IconButton
+                label="放大视图"
+                onClick={() => stage.current?.zoomBy(1.2)}
+              >
+                <ZoomIn size={15} />
+              </IconButton>
+              <i className="rule" />
+              <IconButton
+                label="骨骼与动画"
+                active={inspecting && tab === 'rig'}
+                onClick={() => showInspector('rig')}
+              >
+                <Video size={16} />
+              </IconButton>
+              <IconButton
+                label="切换专注视图"
+                active={collapsed && !inspecting}
+                onClick={() => {
+                  const show = collapsed && !inspecting;
+                  setCollapsed(!show);
+                  setInspecting(show);
+                }}
+              >
+                <Maximize size={15} />
+              </IconButton>
+            </footer>
+          </div>
+        )}
+        {settings && (
+          <section className="settings-page">
+            <h1>设置</h1>
+            <h3>外观</h3>
+            <label className="setting-row">
+              界面主题
+              <select
+                aria-label="界面主题"
+                value={theme}
+                onChange={(e) => setTheme(e.target.value as typeof theme)}
+              >
+                <option value="system">跟随系统</option>
+                <option value="light">日间模式</option>
+                <option value="dark">夜间模式</option>
+              </select>
+            </label>
+            <h3>文件关联</h3>
+            <div className="setting-row">
+              <div>
+                默认模型查看器<small>FBX、GLB、glTF、OBJ、STL、PLY</small>
               </div>
-              <footer className={settings ? 'parked' : ''}>
-                <div className="paging">
-                  <button
-                    aria-label="上一个模型"
-                    disabled={visible.length < 2}
-                    onClick={() => flip(-1)}
-                  >
-                    <ChevronLeft />
-                  </button>
-                  <span>
-                    {index + 1} / {files.length}
-                  </span>
-                  <button
-                    aria-label="下一个模型"
-                    disabled={visible.length < 2}
-                    onClick={() => flip(1)}
-                  >
-                    <ChevronRight />
-                  </button>
-                </div>
-                {stats && (
-                  <span className="geometry">
-                    <Triangle size={13} />
-                    {stats.points
-                      ? stats.points.toLocaleString() + ' 点'
-                      : stats.triangles.toLocaleString() + ' 三角面'}
-                  </span>
-                )}
-                <span className="grow" />
-                {missing.length > 0 && (
-                  <button
-                    className="warning"
-                    onClick={() => setDetail(!detail)}
-                  >
-                    <AlertTriangle size={14} />
-                    缺少 {missing.length} 项资源
-                  </button>
-                )}
-                {detail && (
-                  <div className="missing">
-                    <strong>缺失资源</strong>
-                    {missing.map((m) => (
-                      <div key={m}>{m}</div>
-                    ))}
-                  </div>
-                )}
-              </footer>
-            </section>
-          </ResizablePanel>
-        </ResizablePanelGroup>
+              <button
+                disabled={association.busy}
+                onClick={() => {
+                  setAssociation({
+                    text: '正在检查模型关联…',
+                    busy: true,
+                  });
+                  bridge?.postMessage('defaultModels');
+                }}
+              >
+                设为默认查看器
+              </button>
+            </div>
+            {association.text && <p role="status">{association.text}</p>}
+            <button className="back-view" onClick={() => setSettings(false)}>
+              返回模型视口
+            </button>
+          </section>
+        )}
+
         {dragging && (
           <div className="drop-layer">
             <FolderOpen size={28} />

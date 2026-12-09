@@ -5,7 +5,13 @@ import { inspectModel } from './inspect';
 import { matcap, type MatcapName } from './matcap';
 import type { Appearance } from './assets';
 
-export const backdrops = { dark: '#30343b', mid: '#8a8d91', light: '#e1e2e4' };
+export const backdrops = {
+  studio: 'var(--studio)',
+  dark: '#30343b',
+  mid: '#8a8d91',
+  light: '#eef1f5',
+};
+export type CameraView = 'perspective' | 'front' | 'right' | 'top';
 export type Backdrop = keyof typeof backdrops;
 export function disposeModel(root: T.Object3D) {
   const geometries = new Set<T.BufferGeometry>(),
@@ -83,6 +89,37 @@ export class Stage {
   private bounds = new T.Box3();
   private observer: ResizeObserver;
   private frame = 0;
+  private view: CameraView = 'perspective';
+  private fitDistance = 1;
+  onZoom?: (percent: number) => void;
+  onOrientation?: (rotation: string) => void;
+  private lastZoom = 0;
+  private updateCamera = () => {
+    const orthoIndex = this.multi
+      ? -1
+      : (['front', 'right', 'top'] as CameraView[]).indexOf(this.view);
+    const cam = orthoIndex < 0 ? this.camera : this.orthos[orthoIndex];
+    const scale =
+      orthoIndex < 0
+        ? this.fitDistance /
+          Math.max(
+            0.000001,
+            this.camera.position.distanceTo(this.controls.target),
+          )
+        : this.orthos[orthoIndex].zoom;
+    const percent = Math.round(scale * 100);
+    if (this.lastZoom !== percent) {
+      this.lastZoom = percent;
+      this.onZoom?.(percent);
+    }
+    const q = cam.quaternion.clone().invert();
+    // CSS coordinates point down the screen. Reflect the camera basis across Y.
+    const matrix = new T.Matrix4().makeRotationFromQuaternion(
+      new T.Quaternion(-q.x, q.y, -q.z, q.w),
+    );
+    this.onOrientation?.('matrix3d(' + matrix.elements.join(',') + ')');
+    this.draw();
+  };
   constructor(private host: HTMLElement) {
     const canvas = this.renderer.domElement;
     canvas.setAttribute('aria-label', '三维模型视口');
@@ -103,10 +140,10 @@ export class Stage {
       controls.touches.ONE = T.TOUCH.PAN;
       controls.minZoom = 0.03;
       controls.maxZoom = 150;
-      controls.addEventListener('change', this.draw);
+      controls.addEventListener('change', this.updateCamera);
       return controls;
     });
-    this.controls.addEventListener('change', this.draw);
+    this.controls.addEventListener('change', this.updateCamera);
     this.camera.position.set(3, 2, 5);
     const room = new RoomEnvironment();
     const pmrem = new T.PMREMGenerator(this.renderer);
@@ -123,7 +160,7 @@ export class Stage {
       this.grid,
     );
     this.grid.material.transparent = true;
-    this.grid.material.opacity = 0.25;
+    this.grid.material.opacity = 0.18;
     this.observer = new ResizeObserver(() => {
       const { clientWidth: w, clientHeight: h } = host;
       if (!w || !h) return;
@@ -216,10 +253,11 @@ export class Stage {
     );
     const distance = (radius / Math.sin(halfAngle)) * 1.07;
     this.fitOrthos(true);
+    this.fitDistance = distance;
     this.controls.target.copy(sphere.center);
     this.camera.position
       .copy(sphere.center)
-      .addScaledVector(new T.Vector3(0.24, 0.12, 1).normalize(), distance);
+      .addScaledVector(new T.Vector3(0.36, 0.3, 1).normalize(), distance);
     this.camera.near = radius / 1000;
     this.camera.far = radius * 2000;
     this.camera.updateProjectionMatrix();
@@ -273,7 +311,13 @@ export class Stage {
     if (!this.multi) {
       this.renderer.setScissorTest(false);
       this.renderer.setViewport(0, 0, w, h);
-      this.renderer.render(this.scene, this.camera);
+      const index = (['front', 'right', 'top'] as CameraView[]).indexOf(
+        this.view,
+      );
+      this.renderer.render(
+        this.scene,
+        index < 0 ? this.camera : this.orthos[index],
+      );
       return;
     }
     this.renderer.setScissorTest(true);
@@ -290,11 +334,52 @@ export class Stage {
     });
     this.renderer.setScissorTest(false);
   }
-  setMulti(value: boolean) {
-    this.multi = value;
-    this.controlArea.classList.toggle('quarter', value);
-    for (const c of this.orthoControls)
-      (c.domElement as HTMLElement).hidden = !value;
+  setView(view: CameraView, multi: boolean) {
+    this.multi = multi;
+    this.view = view;
+    this.controlArea.hidden = !multi && view !== 'perspective';
+    this.controlArea.classList.toggle('quarter', multi);
+    const names = ['front', 'right', 'top'];
+    this.orthoControls.forEach((control, i) => {
+      const el = control.domElement as HTMLElement;
+      el.hidden = !multi && view !== names[i];
+      el.classList.toggle('full-view', !multi);
+    });
+    this.updateCamera();
+  }
+  zoomBy(factor: number) {
+    if (!this.model) return;
+    const i = (['front', 'right', 'top'] as CameraView[]).indexOf(this.view);
+    if (this.multi || i < 0) {
+      const delta = this.camera.position.clone().sub(this.controls.target);
+      delta.setLength(
+        T.MathUtils.clamp(
+          delta.length() / factor,
+          this.controls.minDistance,
+          this.controls.maxDistance,
+        ),
+      );
+      this.camera.position.copy(this.controls.target).add(delta);
+      this.controls.update();
+    } else {
+      const cam = this.orthos[i];
+      cam.zoom = T.MathUtils.clamp(cam.zoom * factor, 0.03, 150);
+      cam.updateProjectionMatrix();
+    }
+    this.updateCamera();
+  }
+  setPan(on: boolean) {
+    this.controls.mouseButtons.LEFT = on ? T.MOUSE.PAN : T.MOUSE.ROTATE;
+  }
+  partVisible(uuid: string, visible: boolean) {
+    const part = this.model?.getObjectByProperty('uuid', uuid);
+    if (part) {
+      part.visible = visible;
+      this.draw();
+    }
+  }
+  setLight(intensity: number) {
+    this.scene.environmentIntensity = intensity;
     this.draw();
   }
   setWire(value: boolean) {
@@ -385,7 +470,7 @@ export class Stage {
     this.draw();
   }
   setBackdrop(color: Backdrop) {
-    this.host.style.backgroundColor = backdrops[color];
+    this.host.style.background = backdrops[color];
     this.draw();
   }
   dispose() {

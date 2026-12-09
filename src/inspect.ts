@@ -7,7 +7,12 @@ export function inspectModel(root: T.Object3D, size: T.Vector3) {
   const materials = new Set<T.Material>(),
     textures = new Set<T.Texture>(),
     bones = new Set<T.Bone>();
-  const parts: { name: string; vertices: number; attributes: string }[] = [];
+  const parts: {
+    uuid: string;
+    name: string;
+    vertices: number;
+    attributes: string;
+  }[] = [];
   const morphs: {
     id: string;
     mesh: string;
@@ -41,6 +46,7 @@ export function inspectModel(root: T.Object3D, size: T.Vector3) {
         });
     } else if (n instanceof T.Points) points += count;
     parts.push({
+      uuid: n.uuid,
       name: n.name || '几何体 ' + (parts.length + 1),
       vertices: count,
       attributes: Object.keys(g.attributes).join(' · '),
