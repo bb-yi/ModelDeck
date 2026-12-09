@@ -1,6 +1,8 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { inspectModel } from './inspect';
+import { matcap, type MatcapName } from './matcap';
 import type { Appearance } from './assets';
 
 export const backdrops = { dark: '#30343b', mid: '#8a8d91', light: '#e1e2e4' };
@@ -51,7 +53,33 @@ export class Stage {
     roughness: 0.65,
     side: T.DoubleSide,
   });
-  private wire = new T.MeshBasicMaterial({ color: 0x79a9d9, wireframe: true });
+  private wire = new T.MeshBasicMaterial({
+    color: 0x79a9d9,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.62,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  private caps = new Map<MatcapName, T.MeshMatcapMaterial>();
+  private wireOn = false;
+  private edges = new Map<T.Mesh, T.Mesh>();
+  private skeleton?: T.SkeletonHelper;
+  private mixer?: T.AnimationMixer;
+  private action?: T.AnimationAction;
+  private running = false;
+  private last = 0;
+  private tickAt = 0;
+  onTime?: (seconds: number) => void;
+  private multi = false;
+  private orthos = [
+    new T.OrthographicCamera(),
+    new T.OrthographicCamera(),
+    new T.OrthographicCamera(),
+  ];
+  private orthoControls: OrbitControls[] = [];
+  private controlArea = document.createElement('div');
   private bounds = new T.Box3();
   private observer: ResizeObserver;
   private frame = 0;
@@ -61,7 +89,23 @@ export class Stage {
     host.append(canvas);
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
-    this.controls = new OrbitControls(this.camera, canvas);
+    this.controlArea.className = 'orbit-area';
+    host.append(this.controlArea);
+    this.controls = new OrbitControls(this.camera, this.controlArea);
+    this.orthoControls = this.orthos.map((camera, i) => {
+      const area = document.createElement('div');
+      area.className = 'ortho-area ortho-' + i;
+      area.hidden = true;
+      host.append(area);
+      const controls = new OrbitControls(camera, area);
+      controls.enableRotate = false;
+      controls.mouseButtons.LEFT = T.MOUSE.PAN;
+      controls.touches.ONE = T.TOUCH.PAN;
+      controls.minZoom = 0.03;
+      controls.maxZoom = 150;
+      controls.addEventListener('change', this.draw);
+      return controls;
+    });
     this.controls.addEventListener('change', this.draw);
     this.camera.position.set(3, 2, 5);
     const room = new RoomEnvironment();
@@ -85,6 +129,7 @@ export class Stage {
       if (!w || !h) return;
       this.renderer.setSize(w, h, false);
       this.camera.aspect = w / h;
+      this.fitOrthos();
       this.camera.updateProjectionMatrix();
       this.draw();
     });
@@ -94,11 +139,33 @@ export class Stage {
     if (!this.frame)
       this.frame = requestAnimationFrame(() => {
         this.frame = 0;
-        this.renderer.render(this.scene, this.camera);
+        if (this.running && this.action && this.mixer) {
+          const now = performance.now();
+          this.mixer.update(Math.min(0.2, (now - this.last) / 1000));
+          this.last = now;
+          if (now - this.tickAt > 60) {
+            this.onTime?.(this.action.time);
+            this.tickAt = now;
+          }
+        }
+        this.renderViews();
+        if (this.running) this.draw();
       });
   };
   clear() {
+    this.running = false;
+    if (this.skeleton) {
+      this.scene.remove(this.skeleton);
+      this.skeleton.dispose();
+      this.skeleton = undefined;
+    }
     if (this.model) {
+      this.mixer?.stopAllAction();
+      this.mixer?.uncacheRoot(this.model);
+      this.mixer = undefined;
+      this.action = undefined;
+      for (const edge of this.edges.values()) edge.removeFromParent();
+      this.edges.clear();
       for (const [mesh, material] of this.originals) mesh.material = material;
       this.scene.remove(this.model);
       disposeModel(this.model);
@@ -118,25 +185,26 @@ export class Stage {
     }
     this.model = object;
     this.scene.add(object);
-    let meshes = 0,
-      triangles = 0,
-      points = 0;
-    object.traverse((node) => {
-      if (node instanceof T.Mesh) {
-        this.originals.set(node, node.material);
-        meshes++;
-        triangles += Math.floor(
-          (node.geometry.index?.count ??
-            node.geometry.attributes.position.count) / 3,
-        );
-      }
-      if (node instanceof T.Points)
-        points += node.geometry.attributes.position.count;
+    const info = inspectModel(object, this.bounds.getSize(new T.Vector3()));
+    object.traverse((n) => {
+      if (n instanceof T.Mesh) this.originals.set(n, n.material);
     });
+    if (info.clips.length) {
+      this.mixer = new T.AnimationMixer(object);
+      this.selectClip(0);
+    }
+    if (info.bones.length) {
+      this.skeleton = new T.SkeletonHelper(object);
+      for (const m of [this.skeleton.material].flat()) m.depthTest = false;
+      this.skeleton.renderOrder = 10;
+      this.skeleton.visible = false;
+      this.scene.add(this.skeleton);
+    }
     this.setAppearance(appearance);
     this.grid.visible = grid;
     this.focus();
-    return { meshes, triangles, points };
+    this.setWire(this.wireOn);
+    return info;
   }
   focus() {
     if (!this.model) return;
@@ -147,6 +215,7 @@ export class Stage {
         Math.min(1, this.camera.aspect),
     );
     const distance = (radius / Math.sin(halfAngle)) * 1.07;
+    this.fitOrthos(true);
     this.controls.target.copy(sphere.center);
     this.camera.position
       .copy(sphere.center)
@@ -165,10 +234,150 @@ export class Stage {
     this.grid.scale.setScalar(radius * 0.6);
     this.draw();
   }
+  private fitOrthos(reset = false) {
+    if (!this.model) return;
+    const { center, radius } = this.bounds.getBoundingSphere(new T.Sphere());
+    const r = Math.max(radius, 0.0001);
+    const aspect = this.host.clientWidth / Math.max(1, this.host.clientHeight);
+    const half = (r * 1.1) / Math.min(1, aspect);
+    const axes = [
+      [0, 0, 1],
+      [1, 0, 0],
+      [0, 1, 0],
+    ];
+    this.orthos.forEach((c, i) => {
+      c.left = -half * aspect;
+      c.right = half * aspect;
+      c.top = half;
+      c.bottom = -half;
+      c.near = r * 0.001;
+      c.far = r * 12;
+      if (reset) {
+        this.orthoControls[i].target.copy(center);
+        c.zoom = 1;
+        c.position
+          .copy(center)
+          .addScaledVector(new T.Vector3(...axes[i]), r * 4);
+        c.up.set(0, i === 2 ? 0 : 1, i === 2 ? -1 : 0);
+        c.lookAt(center);
+        this.orthoControls[i].update();
+      }
+
+      c.updateProjectionMatrix();
+    });
+  }
+  private renderViews() {
+    const w = this.host.clientWidth,
+      h = this.host.clientHeight;
+    if (!w || !h) return;
+    if (!this.multi) {
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, w, h);
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+    this.renderer.setScissorTest(true);
+    const left = Math.floor(w / 2),
+      bottom = Math.floor(h / 2);
+    [this.camera, ...this.orthos].forEach((c, i) => {
+      const x = i % 2 ? left : 0,
+        y = i < 2 ? bottom : 0,
+        width = i % 2 ? w - left : left,
+        height = i < 2 ? h - bottom : bottom;
+      this.renderer.setViewport(x, y, width, height);
+      this.renderer.setScissor(x, y, width, height);
+      this.renderer.render(this.scene, c);
+    });
+    this.renderer.setScissorTest(false);
+  }
+  setMulti(value: boolean) {
+    this.multi = value;
+    this.controlArea.classList.toggle('quarter', value);
+    for (const c of this.orthoControls)
+      (c.domElement as HTMLElement).hidden = !value;
+    this.draw();
+  }
+  setWire(value: boolean) {
+    this.wireOn = value;
+    for (const mesh of this.originals.keys()) {
+      let edge = this.edges.get(mesh);
+      if (value && !edge) {
+        edge = mesh.clone(false);
+        edge.animations = [];
+        edge.material = this.wire;
+        edge.name = '';
+        edge.position.set(0, 0, 0);
+        edge.quaternion.identity();
+        edge.scale.set(1, 1, 1);
+        edge.matrix.identity();
+        edge.matrixAutoUpdate = true;
+        edge.morphTargetInfluences = mesh.morphTargetInfluences;
+        edge.renderOrder = 1;
+        edge.frustumCulled = false;
+        mesh.add(edge);
+        this.edges.set(mesh, edge);
+      }
+      if (edge) edge.visible = value;
+    }
+    this.draw();
+  }
+  setBones(on: boolean) {
+    if (this.skeleton) this.skeleton.visible = on;
+    this.draw();
+  }
+  selectClip(index: number) {
+    if (!this.model || !this.mixer) return;
+    this.action?.stop();
+    const clip = this.model.animations[index];
+    this.action = clip ? this.mixer.clipAction(clip).reset().play() : undefined;
+    this.running = false;
+    this.mixer.update(0);
+    this.onTime?.(0);
+    this.draw();
+  }
+  play(value: boolean) {
+    this.running = !!this.action && value;
+    this.last = performance.now();
+    this.draw();
+  }
+  seek(seconds: number) {
+    if (!this.action || !this.mixer) return;
+    this.action.time = Math.min(
+      seconds,
+      Math.max(0, this.action.getClip().duration - 1e-7),
+    );
+    this.mixer.update(0);
+    this.onTime?.(seconds);
+    this.draw();
+  }
+  morph(uuid: string, index: number, weight: number) {
+    const mesh = this.model?.getObjectByProperty('uuid', uuid);
+    if (mesh instanceof T.Mesh && mesh.morphTargetInfluences) {
+      mesh.morphTargetInfluences[index] = weight;
+      this.draw();
+    }
+  }
+  morphValue(uuid: string, index: number) {
+    const mesh = this.model?.getObjectByProperty('uuid', uuid);
+    return mesh instanceof T.Mesh
+      ? mesh.morphTargetInfluences?.[index]
+      : undefined;
+  }
   setAppearance(mode: Appearance) {
-    for (const [mesh, mat] of this.originals)
-      mesh.material =
-        mode === 'material' ? mat : mode === 'wire' ? this.wire : this.material;
+    let override: T.Material = this.material;
+    if (mode !== 'material' && mode !== 'solid') {
+      let cap = this.caps.get(mode);
+      if (!cap) {
+        cap = new T.MeshMatcapMaterial({
+          matcap: matcap(mode),
+          side: T.DoubleSide,
+        });
+        this.caps.set(mode, cap);
+      }
+      override = cap;
+    }
+    for (const [mesh, original] of this.originals)
+      mesh.material = mode === 'material' ? original : override;
     this.draw();
   }
   setGrid(on: boolean) {
@@ -183,10 +392,20 @@ export class Stage {
     this.clear();
     this.observer.disconnect();
     this.controls.dispose();
+    for (const c of this.orthoControls) {
+      const el = c.domElement;
+      c.dispose();
+      el?.remove();
+    }
     cancelAnimationFrame(this.frame);
     this.environment.dispose();
     this.material.dispose();
     this.wire.dispose();
+    this.controlArea.remove();
+    for (const cap of this.caps.values()) {
+      cap.matcap?.dispose();
+      cap.dispose();
+    }
     this.grid.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

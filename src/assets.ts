@@ -22,7 +22,7 @@ export interface Library {
   selected: string | null;
   files: ModelFile[];
 }
-export type Appearance = 'material' | 'solid' | 'wire';
+export type Appearance = 'material' | 'solid' | 'clay' | 'pearl' | 'metal';
 export type Phase = (message: string) => void;
 const draco = new DRACOLoader().setDecoderPath('/decoders/draco/');
 
@@ -121,7 +121,9 @@ export async function loadAsset(
     const gltf = new GLTFLoader(manager)
       .setMeshoptDecoder(MeshoptDecoder)
       .setDRACOLoader(draco);
-    object = (await gltf.parseAsync(bytes, base)).scene;
+    const asset = await gltf.parseAsync(bytes, base);
+    object = asset.scene;
+    object.animations = asset.animations;
   } else if (ext === 'obj') {
     const text = await (await fetchFile(url)).text();
     const obj = new OBJLoader(manager);

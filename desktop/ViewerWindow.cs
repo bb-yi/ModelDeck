@@ -1,4 +1,4 @@
-using System.Net;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -26,6 +26,7 @@ sealed class ViewerWindow : Form
         this.initialPath = initialPath;
         Text = "ModelDeck · 模型查看器";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        FormBorderStyle = FormBorderStyle.Sizable;
         ClientSize = new Size(1240, 780);
         MinimumSize = new Size(720, 440);
         StartPosition = FormStartPosition.CenterScreen;
@@ -46,6 +47,8 @@ sealed class ViewerWindow : Form
         web.Settings.IsStatusBarEnabled = false;
         web.Settings.AreBrowserAcceleratorKeysEnabled = false;
         web.Settings.IsZoomControlEnabled = false;
+        web.Settings.IsNonClientRegionSupportEnabled = true;
+        Resize += (_,_) => { if (web.Source.StartsWith($"https://{Host}/")) Post(new { kind="window", maximized=WindowState==FormWindowState.Maximized }); };
         web.NavigationStarting += (_, e) => e.Cancel = !e.Uri.StartsWith($"https://{Host}/", StringComparison.Ordinal);
         web.NewWindowRequested += (_, e) => e.Handled = true;
         web.SetVirtualHostNameToFolderMapping(Host, Path.Combine(AppContext.BaseDirectory, "wwwroot"), CoreWebView2HostResourceAccessKind.DenyCors);
@@ -55,7 +58,13 @@ sealed class ViewerWindow : Form
             if (new Uri(e.Source).Host != Host) return;
             try {
                 switch (e.TryGetWebMessageAsString()) {
-                    case "ready": if (initialPath != null) await OpenAsync(initialPath); break;
+                    case "window:minimize": WindowState=FormWindowState.Minimized; break;
+                    case "window:maximize": WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized; break;
+                    case "window:close": Close(); break;
+                    case "chrome:dark": case "chrome:light":
+                        var dark=e.TryGetWebMessageAsString()=="chrome:dark"?1:0;
+                        DwmSetWindowAttribute(Handle,20,ref dark,sizeof(int)); break;
+                    case "ready": Post(new {kind="window",maximized=WindowState==FormWindowState.Maximized}); if (initialPath != null) await OpenAsync(initialPath); break;
                     case "defaultModels": await SetDefaultModelsAsync(); break;
                     case "file":
                         using (var dialog = new OpenFileDialog { Filter = "3D 模型|" + string.Join(';', Models.Select(x => "*" + x)), InitialDirectory = directory })
@@ -70,6 +79,31 @@ sealed class ViewerWindow : Form
             } catch (Exception ex) { Post(new { kind = "error", message = ex.Message }); }
         };
         view.Source = new Uri($"https://{Host}/index.html");
+    }
+
+    [DllImport("user32.dll")]
+    static extern bool IsZoomed(IntPtr window);
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct WindowRect { public int Left, Top, Right, Bottom; }
+
+    protected override void WndProc(ref Message message)
+    {
+        // Keep the OS sizing border and maximize work-area calculation; use the client
+        // title region in place of the caption that DefWindowProc would reserve.
+        if (message.Msg == 0x0083 && message.WParam != IntPtr.Zero && IsHandleCreated) {
+            var proposed = Marshal.PtrToStructure<WindowRect>(message.LParam);
+            base.WndProc(ref message);
+            var client = Marshal.PtrToStructure<WindowRect>(message.LParam);
+            client.Top = proposed.Top + (IsZoomed(Handle) ? Math.Max(0, client.Left-proposed.Left) : Math.Max(1,DeviceDpi/96));
+            Marshal.StructureToPtr(client,message.LParam,false);
+            message.Result=IntPtr.Zero;
+            return;
+        }
+        base.WndProc(ref message);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
