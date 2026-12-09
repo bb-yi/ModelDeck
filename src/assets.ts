@@ -22,7 +22,7 @@ export interface Library {
   selected: string | null;
   files: ModelFile[];
 }
-export type Appearance = 'material' | 'solid' | 'clay' | 'pearl' | 'metal';
+export type { Appearance } from './matcap';
 export type Phase = (message: string) => void;
 const draco = new DRACOLoader().setDecoderPath('/decoders/draco/');
 

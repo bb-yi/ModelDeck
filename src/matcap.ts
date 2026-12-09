@@ -2,10 +2,13 @@ import * as T from 'three';
 export const surfaceNames = {
   material: '原始材质',
   solid: '工作室灰',
+  flat: '平面纹理',
+  random: '物体随机色',
   clay: '红蜡 MatCap',
   pearl: '瓷白 MatCap',
   metal: '铬金属 MatCap',
 } as const;
+export type Appearance = keyof typeof surfaceNames;
 export type MatcapName = 'clay' | 'pearl' | 'metal';
 // Sample an orthographic sphere in view space to bake a local material capture.
 export function matcap(name: MatcapName) {

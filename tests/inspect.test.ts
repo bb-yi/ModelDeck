@@ -30,3 +30,19 @@ test('inspection preserves independent morph channels, named clips, unique skele
   assert.deepEqual(s.clips, [{ name: 'Run', duration: 2 }]);
   assert.deepEqual(s.dimensions, [1, 2, 3]);
 });
+
+test('UV layers and image slots stay attached to the imported objects and original texture', () => {
+  const geometry = new T.BoxGeometry();
+  geometry.setAttribute('uv1', geometry.getAttribute('uv').clone());
+  const map = new T.Texture({ width: 16, height: 8 } as HTMLImageElement);
+  const object = new T.Mesh(
+    geometry,
+    new T.MeshStandardMaterial({ name: '服装', map, emissiveMap: map }),
+  );
+  const info = inspectModel(object, new T.Vector3());
+  assert.deepEqual(info.parts[0].uvLayers, ['uv', 'uv1']);
+  assert.equal(info.parts[0].geometry, geometry);
+  assert.equal(info.textures.length, 1);
+  assert.equal(info.textures[0].texture, map);
+  assert.deepEqual(info.textures[0].uses, ['服装 · map', '服装 · emissiveMap']);
+});

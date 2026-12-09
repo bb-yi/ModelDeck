@@ -5,13 +5,15 @@ export function inspectModel(root: T.Object3D, size: T.Vector3) {
     vertices = 0,
     points = 0;
   const materials = new Set<T.Material>(),
-    textures = new Set<T.Texture>(),
+    textures = new Map<T.Texture, string[]>(),
     bones = new Set<T.Bone>();
   const parts: {
     uuid: string;
     name: string;
     vertices: number;
     attributes: string;
+    geometry: T.BufferGeometry;
+    uvLayers: string[];
   }[] = [];
   const morphs: {
     id: string;
@@ -50,12 +52,23 @@ export function inspectModel(root: T.Object3D, size: T.Vector3) {
       name: n.name || '几何体 ' + (parts.length + 1),
       vertices: count,
       attributes: Object.keys(g.attributes).join(' · '),
+      geometry: g,
+      uvLayers:
+        n instanceof T.Mesh
+          ? Object.keys(g.attributes)
+              .filter((key) => /^uv\d*$/.test(key))
+              .sort()
+          : [],
     });
     for (const m of [n.material].flat()) materials.add(m);
   });
   for (const m of materials)
-    for (const v of Object.values(m))
-      if (v instanceof T.Texture) textures.add(v);
+    for (const [slot, v] of Object.entries(m)) {
+      if (!(v instanceof T.Texture)) continue;
+      const uses = textures.get(v) ?? [];
+      uses.push(`${m.name || m.type} · ${slot}`);
+      textures.set(v, uses);
+    }
   return {
     meshes,
     triangles,
@@ -72,8 +85,10 @@ export function inspectModel(root: T.Object3D, size: T.Vector3) {
       name: m.name || m.type,
       type: m.type,
     })),
-    textures: [...textures].map((t) => ({
-      name: t.name || '纹理',
+    textures: [...textures].map(([t, uses], i) => ({
+      texture: t,
+      uses,
+      name: t.name || `贴图 ${i + 1}`,
       width: t.image?.width ?? 0,
       height: t.image?.height ?? 0,
     })),

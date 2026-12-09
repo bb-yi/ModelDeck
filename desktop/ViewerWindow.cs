@@ -66,13 +66,10 @@ sealed class ViewerWindow : Form
                         DwmSetWindowAttribute(Handle,20,ref dark,sizeof(int)); break;
                     case "ready": Post(new {kind="window",maximized=WindowState==FormWindowState.Maximized}); if (initialPath != null) await OpenAsync(initialPath); break;
                     case "defaultModels": await SetDefaultModelsAsync(); break;
-                    case "file":
-                        using (var dialog = new OpenFileDialog { Filter = "3D 模型|" + string.Join(';', Models.Select(x => "*" + x)), InitialDirectory = directory })
-                            if (dialog.ShowDialog(this) == DialogResult.OK) await OpenAsync(dialog.FileName);
-                        break;
-                    case "folder":
-                        using (var dialog = new FolderBrowserDialog { InitialDirectory = directory ?? "" })
-                            if (dialog.ShowDialog(this) == DialogResult.OK) await OpenAsync(dialog.SelectedPath);
+                    case "file": case "folder":
+                        var folderPicker = e.TryGetWebMessageAsString() == "folder";
+                        // Return from the WebView2 callback before entering the native dialog message loop.
+                        BeginInvoke(new Action(() => PickModel(folderPicker)));
                         break;
                     case "drop": if (e.AdditionalObjects?.OfType<CoreWebView2File>().FirstOrDefault() is { } file) await OpenAsync(file.Path); break;
                 }
@@ -131,6 +128,24 @@ sealed class ViewerWindow : Form
     }
 
     void Post(object payload) => view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(payload));
+
+    async void PickModel(bool folder)
+    {
+        if (IsDisposed || Disposing) return;
+        try {
+            string path;
+            if (folder) {
+                using var dialog = new FolderBrowserDialog { InitialDirectory = directory ?? "" };
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                path = dialog.SelectedPath;
+            } else {
+                using var dialog = new OpenFileDialog { Filter = "3D 模型|" + string.Join(';', Models.Select(x => "*" + x)), InitialDirectory = directory };
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                path = dialog.FileName;
+            }
+            await OpenAsync(path);
+        } catch (Exception ex) { if (!IsDisposed) Post(new { kind = "error", message = ex.Message }); }
+    }
 
     async Task OpenAsync(string input)
     {

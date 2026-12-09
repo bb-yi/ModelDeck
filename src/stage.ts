@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { inspectModel } from './inspect';
 import { matcap, type MatcapName } from './matcap';
 import type { Appearance } from './assets';
@@ -11,8 +12,50 @@ export const backdrops = {
   mid: '#8a8d91',
   light: '#eef1f5',
 };
-export type CameraView = 'perspective' | 'front' | 'right' | 'top';
+// Display Blender's Z-up axes in Three's Y-up coordinate system.
+export const axes = [
+  { view: 'front', label: '−Y', name: '正视', direction: [0, 0, 1] },
+  { view: 'right', label: 'X', name: '右视', direction: [1, 0, 0] },
+  { view: 'top', label: 'Z', name: '顶视', direction: [0, 1, 0] },
+  { view: 'back', label: 'Y', name: '后视', direction: [0, 0, -1] },
+  { view: 'left', label: '−X', name: '左视', direction: [-1, 0, 0] },
+  { view: 'bottom', label: '−Z', name: '底视', direction: [0, -1, 0] },
+] as const;
+export type CameraView = 'perspective' | (typeof axes)[number]['view'];
+export const environments = {
+  room: '默认工作室',
+  studio_small_09: '摄影棚',
+  courtyard: '庭院',
+  kloppenheim_06_puresky: '户外天空',
+} as const;
+export type Environment = keyof typeof environments;
 export type Backdrop = keyof typeof backdrops;
+
+// WebView2 can release capture before pointerup when a drag crosses a window or panel.
+// Complete that gesture through OrbitControls' public DOM event path.
+function bindControls(
+  camera: T.PerspectiveCamera | T.OrthographicCamera,
+  area: HTMLElement,
+) {
+  const controls = new OrbitControls(camera, area);
+  const dragging = new Set<number>();
+  area.addEventListener('pointerdown', (e) => dragging.add(e.pointerId));
+  const end = (e: PointerEvent) => {
+    dragging.delete(e.pointerId);
+  };
+  area.addEventListener('pointerup', end);
+  area.addEventListener('pointercancel', end);
+  area.addEventListener('lostpointercapture', (e) => {
+    if (dragging.delete(e.pointerId))
+      area.dispatchEvent(
+        new PointerEvent('pointercancel', {
+          pointerId: e.pointerId,
+          pointerType: e.pointerType,
+        }),
+      );
+  });
+  return controls;
+}
 export function disposeModel(root: T.Object3D) {
   const geometries = new Set<T.BufferGeometry>(),
     materials = new Set<T.Material>(),
@@ -51,9 +94,16 @@ export class Stage {
   private camera = new T.PerspectiveCamera(35, 1, 0.01, 1000);
   private controls: OrbitControls;
   private environment: T.WebGLRenderTarget;
+  private hdr?: T.Texture;
+  private environmentRequest = 0;
+  private keyLight = new T.DirectionalLight(0xfff8eb, 2);
   private grid = new T.GridHelper(12, 24, 0x697585, 0x717b88);
   private model?: T.Object3D;
   private originals = new Map<T.Mesh, T.Material | T.Material[]>();
+  private flats = new Map<T.Material, T.MeshBasicMaterial>();
+  private randomColors = new Map<T.Mesh, T.MeshStandardMaterial>();
+  private emptySelection = new T.Object3D();
+  private selection = new T.BoxHelper(this.emptySelection, 0x5994ff);
   private material = new T.MeshStandardMaterial({
     color: 0xb4bdc7,
     roughness: 0.65,
@@ -79,11 +129,7 @@ export class Stage {
   private tickAt = 0;
   onTime?: (seconds: number) => void;
   private multi = false;
-  private orthos = [
-    new T.OrthographicCamera(),
-    new T.OrthographicCamera(),
-    new T.OrthographicCamera(),
-  ];
+  private orthos = axes.map(() => new T.OrthographicCamera());
   private orthoControls: OrbitControls[] = [];
   private controlArea = document.createElement('div');
   private bounds = new T.Box3();
@@ -92,32 +138,31 @@ export class Stage {
   private view: CameraView = 'perspective';
   private fitDistance = 1;
   onZoom?: (percent: number) => void;
-  onOrientation?: (rotation: string) => void;
+  onOrientation?: (camera: T.Quaternion) => void;
+  get orientation() {
+    return this.activeCamera.quaternion;
+  }
+  private get activeCamera() {
+    const index = axes.findIndex((a) => a.view === this.view);
+    return !this.multi && index >= 0 ? this.orthos[index] : this.camera;
+  }
   private lastZoom = 0;
   private updateCamera = () => {
-    const orthoIndex = this.multi
-      ? -1
-      : (['front', 'right', 'top'] as CameraView[]).indexOf(this.view);
-    const cam = orthoIndex < 0 ? this.camera : this.orthos[orthoIndex];
+    const cam = this.activeCamera;
     const scale =
-      orthoIndex < 0
+      cam === this.camera
         ? this.fitDistance /
           Math.max(
             0.000001,
             this.camera.position.distanceTo(this.controls.target),
           )
-        : this.orthos[orthoIndex].zoom;
+        : cam.zoom;
     const percent = Math.round(scale * 100);
     if (this.lastZoom !== percent) {
       this.lastZoom = percent;
       this.onZoom?.(percent);
     }
-    const q = cam.quaternion.clone().invert();
-    // CSS coordinates point down the screen. Reflect the camera basis across Y.
-    const matrix = new T.Matrix4().makeRotationFromQuaternion(
-      new T.Quaternion(-q.x, q.y, -q.z, q.w),
-    );
-    this.onOrientation?.('matrix3d(' + matrix.elements.join(',') + ')');
+    this.onOrientation?.(cam.quaternion);
     this.draw();
   };
   constructor(private host: HTMLElement) {
@@ -128,13 +173,18 @@ export class Stage {
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
     this.controlArea.className = 'orbit-area';
     host.append(this.controlArea);
-    this.controls = new OrbitControls(this.camera, this.controlArea);
+    this.controls = bindControls(this.camera, this.controlArea);
+    this.controls.mouseButtons = {
+      LEFT: T.MOUSE.ROTATE,
+      MIDDLE: T.MOUSE.DOLLY,
+      RIGHT: T.MOUSE.PAN,
+    };
     this.orthoControls = this.orthos.map((camera, i) => {
       const area = document.createElement('div');
       area.className = 'ortho-area ortho-' + i;
       area.hidden = true;
       host.append(area);
-      const controls = new OrbitControls(camera, area);
+      const controls = bindControls(camera, area);
       controls.enableRotate = false;
       controls.mouseButtons.LEFT = T.MOUSE.PAN;
       controls.touches.ONE = T.TOUCH.PAN;
@@ -152,10 +202,12 @@ export class Stage {
     this.scene.environmentIntensity = 0.65;
     room.dispose();
     pmrem.dispose();
-    const key = new T.DirectionalLight(0xfff8eb, 2);
-    key.position.set(3, 5, 6);
+    this.setLightDirection(27, 37);
+    this.selection.visible = false;
+    this.selection.material.depthTest = false;
     this.scene.add(
-      key,
+      this.keyLight,
+      this.selection,
       new T.HemisphereLight(0xffffff, 0xc8d1db, 1.2),
       this.grid,
     );
@@ -191,6 +243,12 @@ export class Stage {
   };
   clear() {
     this.running = false;
+    this.selection.visible = false;
+    this.selection.setFromObject(this.emptySelection);
+    for (const m of this.flats.values()) m.dispose();
+    for (const m of this.randomColors.values()) m.dispose();
+    this.flats.clear();
+    this.randomColors.clear();
     if (this.skeleton) {
       this.scene.remove(this.skeleton);
       this.skeleton.dispose();
@@ -278,11 +336,6 @@ export class Stage {
     const r = Math.max(radius, 0.0001);
     const aspect = this.host.clientWidth / Math.max(1, this.host.clientHeight);
     const half = (r * 1.1) / Math.min(1, aspect);
-    const axes = [
-      [0, 0, 1],
-      [1, 0, 0],
-      [0, 1, 0],
-    ];
     this.orthos.forEach((c, i) => {
       c.left = -half * aspect;
       c.right = half * aspect;
@@ -295,8 +348,9 @@ export class Stage {
         c.zoom = 1;
         c.position
           .copy(center)
-          .addScaledVector(new T.Vector3(...axes[i]), r * 4);
-        c.up.set(0, i === 2 ? 0 : 1, i === 2 ? -1 : 0);
+          .addScaledVector(new T.Vector3(...axes[i].direction), r * 4);
+        const vertical = axes[i].direction[1];
+        c.up.set(0, vertical ? 0 : 1, -vertical);
         c.lookAt(center);
         this.orthoControls[i].update();
       }
@@ -308,22 +362,17 @@ export class Stage {
     const w = this.host.clientWidth,
       h = this.host.clientHeight;
     if (!w || !h) return;
+    if (this.selection.visible) this.selection.update();
     if (!this.multi) {
       this.renderer.setScissorTest(false);
       this.renderer.setViewport(0, 0, w, h);
-      const index = (['front', 'right', 'top'] as CameraView[]).indexOf(
-        this.view,
-      );
-      this.renderer.render(
-        this.scene,
-        index < 0 ? this.camera : this.orthos[index],
-      );
+      this.renderer.render(this.scene, this.activeCamera);
       return;
     }
     this.renderer.setScissorTest(true);
     const left = Math.floor(w / 2),
       bottom = Math.floor(h / 2);
-    [this.camera, ...this.orthos].forEach((c, i) => {
+    [this.camera, ...this.orthos.slice(0, 3)].forEach((c, i) => {
       const x = i % 2 ? left : 0,
         y = i < 2 ? bottom : 0,
         width = i % 2 ? w - left : left,
@@ -339,17 +388,19 @@ export class Stage {
     this.view = view;
     this.controlArea.hidden = !multi && view !== 'perspective';
     this.controlArea.classList.toggle('quarter', multi);
-    const names = ['front', 'right', 'top'];
     this.orthoControls.forEach((control, i) => {
       const el = control.domElement as HTMLElement;
-      el.hidden = !multi && view !== names[i];
+      el.hidden = multi ? i >= 3 : view !== axes[i].view;
+      control.enableRotate = !multi;
+      control.mouseButtons.LEFT = multi ? T.MOUSE.PAN : T.MOUSE.ROTATE;
       el.classList.toggle('full-view', !multi);
     });
+    this.fitOrthos(true);
     this.updateCamera();
   }
   zoomBy(factor: number) {
     if (!this.model) return;
-    const i = (['front', 'right', 'top'] as CameraView[]).indexOf(this.view);
+    const i = axes.findIndex((a) => a.view === this.view);
     if (this.multi || i < 0) {
       const delta = this.camera.position.clone().sub(this.controls.target);
       delta.setLength(
@@ -368,15 +419,83 @@ export class Stage {
     }
     this.updateCamera();
   }
-  setPan(on: boolean) {
-    this.controls.mouseButtons.LEFT = on ? T.MOUSE.PAN : T.MOUSE.ROTATE;
+  panBy(dx: number, dy: number) {
+    if (!this.model) return;
+    const camera = this.activeCamera;
+    const control =
+      camera instanceof T.PerspectiveCamera
+        ? this.controls
+        : this.orthoControls[this.orthos.indexOf(camera)];
+    const span =
+      camera instanceof T.PerspectiveCamera
+        ? 2 *
+          camera.position.distanceTo(control.target) *
+          Math.tan(T.MathUtils.degToRad(camera.fov / 2))
+        : (camera.top - camera.bottom) / camera.zoom;
+    const units =
+      span / Math.max(1, this.host.clientHeight / (this.multi ? 2 : 1));
+    const shift = new T.Vector3(-dx * units, dy * units, 0).applyQuaternion(
+      camera.quaternion,
+    );
+    camera.position.add(shift);
+    control.target.add(shift);
+    control.update();
   }
-  partVisible(uuid: string, visible: boolean) {
-    const part = this.model?.getObjectByProperty('uuid', uuid);
-    if (part) {
-      part.visible = visible;
-      this.draw();
+  showParts(hidden: ReadonlySet<string>, solo: string, selected: string) {
+    this.model?.traverse((part) => {
+      if (
+        !(
+          part instanceof T.Mesh ||
+          part instanceof T.Line ||
+          part instanceof T.Points
+        )
+      )
+        return;
+      // Wire children follow their source mesh, including when its parent mesh is hidden.
+      if (part instanceof T.Mesh && !this.originals.has(part)) return;
+      const visible = solo ? part.uuid === solo : !hidden.has(part.uuid);
+      if (visible) part.layers.enable(0);
+      else part.layers.disable(0);
+      if (part instanceof T.Mesh) {
+        const edge = this.edges.get(part);
+        if (edge) edge.layers.mask = part.layers.mask;
+      }
+    });
+    const object =
+      selected && this.model?.getObjectByProperty('uuid', selected);
+    this.selection.visible = !!object && object.layers.isEnabled(0);
+    if (object) this.selection.setFromObject(object);
+    this.draw();
+  }
+  setWireOpacity(value: number) {
+    this.wire.opacity = value;
+    this.draw();
+  }
+  setLightDirection(azimuth: number, elevation: number) {
+    const a = T.MathUtils.degToRad(azimuth),
+      e = T.MathUtils.degToRad(elevation);
+    this.keyLight.position.set(
+      Math.sin(a) * Math.cos(e),
+      Math.sin(e),
+      Math.cos(a) * Math.cos(e),
+    );
+    this.draw();
+  }
+  async setEnvironment(id: Environment) {
+    const request = ++this.environmentRequest;
+    let next: T.Texture | undefined;
+    if (id !== 'room') {
+      next = await new HDRLoader().loadAsync(`/environments/${id}.hdr`);
+      if (request !== this.environmentRequest) {
+        next.dispose();
+        return;
+      }
+      next.mapping = T.EquirectangularReflectionMapping;
     }
+    this.scene.environment = next ?? this.environment.texture;
+    this.hdr?.dispose();
+    this.hdr = next;
+    this.draw();
   }
   setLight(intensity: number) {
     this.scene.environmentIntensity = intensity;
@@ -403,6 +522,7 @@ export class Stage {
         this.edges.set(mesh, edge);
       }
       if (edge) edge.visible = value;
+      if (edge) edge.layers.mask = mesh.layers.mask;
     }
     this.draw();
   }
@@ -450,7 +570,7 @@ export class Stage {
   }
   setAppearance(mode: Appearance) {
     let override: T.Material = this.material;
-    if (mode !== 'material' && mode !== 'solid') {
+    if (mode === 'pearl' || mode === 'metal' || mode === 'clay') {
       let cap = this.caps.get(mode);
       if (!cap) {
         cap = new T.MeshMatcapMaterial({
@@ -461,8 +581,49 @@ export class Stage {
       }
       override = cap;
     }
-    for (const [mesh, original] of this.originals)
-      mesh.material = mode === 'material' ? original : override;
+    for (const [mesh, original] of this.originals) {
+      if (mode === 'flat') {
+        const flat = (source: T.Material) => {
+          let m = this.flats.get(source);
+          if (!m) {
+            const s = source as T.MeshStandardMaterial;
+            m = new T.MeshBasicMaterial({
+              color: s.color ?? 0xffffff,
+              map: s.map ?? null,
+              alphaMap: s.alphaMap ?? null,
+              opacity: s.opacity,
+              transparent: s.transparent,
+              alphaTest: s.alphaTest,
+              side: s.side,
+              vertexColors: s.vertexColors,
+              depthWrite: s.depthWrite,
+              toneMapped: false,
+            });
+            this.flats.set(source, m);
+          }
+          return m;
+        };
+        mesh.material = Array.isArray(original)
+          ? original.map(flat)
+          : flat(original);
+      } else if (mode === 'random') {
+        let m = this.randomColors.get(mesh);
+        if (!m) {
+          m = new T.MeshStandardMaterial({
+            color: new T.Color().setHSL(
+              (0.57 + this.randomColors.size * 0.61803398875) % 1,
+              0.62,
+              0.57,
+              T.SRGBColorSpace,
+            ),
+            roughness: 0.8,
+            side: T.DoubleSide,
+          });
+          this.randomColors.set(mesh, m);
+        }
+        mesh.material = m;
+      } else mesh.material = mode === 'material' ? original : override;
+    }
     this.draw();
   }
   setGrid(on: boolean) {
@@ -474,7 +635,10 @@ export class Stage {
     this.draw();
   }
   dispose() {
+    ++this.environmentRequest;
+    this.hdr?.dispose();
     this.clear();
+    this.selection.dispose();
     this.observer.disconnect();
     this.controls.dispose();
     for (const c of this.orthoControls) {

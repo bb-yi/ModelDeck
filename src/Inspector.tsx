@@ -4,15 +4,15 @@ import {
   Box,
   Camera,
   ChevronDown,
-  Grid2X2,
-  Layers3,
   Palette,
   Sun,
   X,
 } from 'lucide-react';
 import type { ModelInfo } from './inspect';
 import type { Appearance } from './assets';
-import { surfaceNames } from './matcap';
+import { SurfacePicker } from './SurfacePicker';
+import { LightControls, type Lighting } from './LightControls';
+import type { ImageView } from './ImageViewer';
 import type { Backdrop, CameraView, Stage } from './stage';
 
 export type InspectorTab = 'display' | 'summary' | 'rig';
@@ -25,10 +25,12 @@ export function Inspector({
   close,
   mode,
   setMode,
-  grid,
-  setGrid,
-  wire,
-  setWire,
+  opacity,
+  setOpacity,
+  lighting,
+  changeLighting,
+  environmentError,
+  openImage,
   back,
   setBack,
   strength,
@@ -36,7 +38,7 @@ export function Inspector({
   view,
   setView,
   multi,
-  setMulti,
+
   clip,
   setClip,
   time,
@@ -51,10 +53,12 @@ export function Inspector({
   close: () => void;
   mode: Appearance;
   setMode: (mode: Appearance) => void;
-  grid: boolean;
-  setGrid: (value: boolean) => void;
-  wire: boolean;
-  setWire: (value: boolean) => void;
+  opacity: number;
+  setOpacity: (value: number) => void;
+  lighting: Lighting;
+  changeLighting: (value: Lighting) => void;
+  environmentError: string;
+  openImage: (view: ImageView, texture?: string) => void;
   back: Backdrop;
   setBack: (value: Backdrop) => void;
   strength: number;
@@ -62,7 +66,7 @@ export function Inspector({
   view: CameraView;
   setView: (view: CameraView) => void;
   multi: boolean;
-  setMulti: (value: boolean) => void;
+
   clip: number;
   setClip: (index: number) => void;
   time: number;
@@ -71,11 +75,6 @@ export function Inspector({
   pause: () => void;
 }) {
   const [, refresh] = useReducer((value) => value + 1, 0);
-  const chooseView = (next: CameraView) => {
-    setView(next);
-    setMulti(false);
-  };
-
   return (
     <aside className="inspector card">
       <header className="card-heading inspector-heading">
@@ -114,51 +113,23 @@ export function Inspector({
                 <Palette size={14} />
                 视口着色
               </h3>
-              <div className="material-preview-row">
-                <div
-                  className={'material-preview preview-' + mode}
-                  aria-hidden="true"
-                />
-                <div className="material-summary">
-                  <b>{surfaceNames[mode]}</b>
-                  <small>{info?.materials.length ?? 0} 个材质 · 预览方式</small>
-                </div>
-              </div>
-              <label className="field-label" htmlFor="appearance">
-                着色方式
-              </label>
-              <div className="select-wrap">
-                <select
-                  id="appearance"
-                  value={mode}
-                  onChange={(event) =>
-                    setMode(event.target.value as Appearance)
-                  }
-                >
-                  {Object.entries(surfaceNames).map(([value, name]) => (
-                    <option key={value} value={value}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown size={14} />
-              </div>
-              {!['material', 'solid'].includes(mode) && (
-                <small className="field-hint">
-                  MatCap 使用屏幕空间光照检查表面形体。
-                </small>
-              )}
-              <label className="switch-row">
-                <span>
-                  <Layers3 size={14} />
-                  叠加线框
-                </span>
+              <SurfacePicker
+                mode={mode}
+                choose={setMode}
+                count={info?.materials.length ?? 0}
+              />
+              <label className="range-row">
+                <span>线框不透明度</span>
+                <output>{Math.round(opacity * 100)}%</output>
                 <input
-                  type="checkbox"
-                  checked={wire}
-                  onChange={(event) => setWire(event.target.checked)}
+                  aria-label="线框不透明度"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value={opacity}
+                  onChange={(e) => setOpacity(+e.target.value)}
                 />
-                <i />
               </label>
             </section>
             <section className="inspector-section">
@@ -204,18 +175,11 @@ export function Inspector({
                   onChange={(event) => setStrength(+event.target.value)}
                 />
               </label>
-              <label className="switch-row">
-                <span>
-                  <Grid2X2 size={14} />
-                  地面网格
-                </span>
-                <input
-                  type="checkbox"
-                  checked={grid}
-                  onChange={(event) => setGrid(event.target.checked)}
-                />
-                <i />
-              </label>
+              <LightControls
+                lighting={lighting}
+                change={changeLighting}
+                error={environmentError}
+              />
             </section>
             <section className="inspector-section">
               <h3>
@@ -228,7 +192,7 @@ export function Inspector({
                     <button
                       key={preset}
                       aria-pressed={!multi && view === preset}
-                      onClick={() => chooseView(preset)}
+                      onClick={() => setView(preset)}
                     >
                       {preset === 'perspective'
                         ? '透视'
@@ -241,18 +205,6 @@ export function Inspector({
                   ),
                 )}
               </div>
-              <label className="switch-row">
-                <span>
-                  <Box size={14} />
-                  三视图布局
-                </span>
-                <input
-                  type="checkbox"
-                  checked={multi}
-                  onChange={(event) => setMulti(event.target.checked)}
-                />
-                <i />
-              </label>
             </section>
           </>
         )}
@@ -341,7 +293,14 @@ export function Inspector({
                   </summary>
                   {info.textures.map((texture, index) => (
                     <div className="property" key={index}>
-                      <b>{texture.name}</b>
+                      <button
+                        className="texture-link"
+                        onClick={() =>
+                          openImage('texture', texture.texture.uuid)
+                        }
+                      >
+                        {texture.name}
+                      </button>
                       <small>
                         {texture.width} × {texture.height}
                       </small>

@@ -37,13 +37,15 @@ import {
   Eye,
   EyeOff,
   Video,
-  Hand,
-  Orbit,
-  Scan,
+  Image as ImageIcon,
+  Focus,
   Grid2X2,
-  ChevronDown,
 } from 'lucide-react';
 import { Inspector, type InspectorTab } from './Inspector';
+import { AxisGizmo } from './AxisGizmo';
+import { NavigationTool } from './NavigationTool';
+import { ImageViewer, type ImageView } from './ImageViewer';
+import { type Lighting } from './LightControls';
 import type { ModelInfo } from './inspect';
 import { surfaceNames } from './matcap';
 import { browse, fileType, sortedModels } from './library';
@@ -113,7 +115,6 @@ export default function App() {
     [multi, setMulti] = useState(false),
     [maximized, setMaximized] = useState(false);
   const [view, setView] = useState<CameraView>('perspective'),
-    [pan, setPan] = useState(false),
     [zoom, setZoom] = useState(100),
     [tab, setTab] = useState<InspectorTab>('display'),
     [clip, setClip] = useState(0),
@@ -121,9 +122,26 @@ export default function App() {
     [time, setTime] = useState(0),
     [bones, setBones] = useState(false),
     [strength, setStrength] = useState(0.65),
-    [expanded, setExpanded] = useState(false),
+    [objects, setObjects] = useState(false),
+    [activeObject, selectObject] = useState(''),
+    [solo, setSolo] = useState(''),
+    [image, setImage] = useState<{ view: ImageView; texture?: string } | null>(
+      null,
+    ),
+    [lighting, setLighting] = useState<Lighting>({
+      environment: 'room',
+      azimuth: 27,
+      elevation: 37,
+    }),
+    [environmentError, setEnvironmentError] = useState(''),
+    [opacity, setOpacity] = useState(() => {
+      const saved = localStorage.getItem('wire-opacity');
+      return saved !== null && Number.isFinite(+saved)
+        ? Math.max(0, Math.min(1, +saved))
+        : 0.62;
+    }),
     [hidden, setHidden] = useState<string[]>([]);
-  const cube = useRef<HTMLDivElement>(null);
+
   const [wire, setWire] = useState(
     () =>
       localStorage.getItem('overlay-wire') === 'on' ||
@@ -173,6 +191,14 @@ export default function App() {
     [dragging, setDragging] = useState(false),
     [fade, setFade] = useState({ top: false, bottom: false });
   const [gpuError, setGpuError] = useState('');
+  useEffect(() => {
+    const compact = matchMedia('(max-width: 680px)');
+    const compactLayout = () => {
+      if (compact.matches) setCollapsed(true);
+    };
+    compact.addEventListener('change', compactLayout);
+    return () => compact.removeEventListener('change', compactLayout);
+  }, []);
   const list = useRef<HTMLDivElement>(null),
     search = useRef<HTMLInputElement>(null),
     host = useRef<HTMLDivElement>(null),
@@ -209,6 +235,7 @@ export default function App() {
   const focusSearch = useCallback(() => {
     setSettings(false);
     setCollapsed(false);
+    setObjects(false);
     if (innerWidth <= 680) setInspecting(false);
     requestAnimationFrame(() => search.current?.focus());
   }, []);
@@ -248,9 +275,6 @@ export default function App() {
       stage.current = new Stage(host.current!);
       stage.current.onTime = setTime;
       stage.current.onZoom = setZoom;
-      stage.current.onOrientation = (rotation) => {
-        if (cube.current) cube.current.style.transform = rotation;
-      };
     } catch (e) {
       setGpuError('三维视口初始化失败 · ' + String(e));
     }
@@ -280,7 +304,9 @@ export default function App() {
     setClip(0);
     setBones(false);
     setHidden([]);
-    setExpanded(false);
+    selectObject('');
+    setSolo('');
+    setImage(null);
     setStats(null);
     setMissing([]);
     setDetail(false);
@@ -371,7 +397,7 @@ export default function App() {
     ro.observe(el);
     checkFade();
     return () => ro.disconnect();
-  }, [visible, collapsed, expanded, checkFade]);
+  }, [visible, collapsed, objects, checkFade]);
   useEffect(() => {
     list.current
       ?.querySelector('[aria-current="true"]')
@@ -390,12 +416,9 @@ export default function App() {
     setPlaying(!playing);
   };
   const camera = (v: CameraView) => {
+    if (v === view && !multi) stage.current?.setView(v, false);
     setView(v);
     setMulti(false);
-  };
-  const navigate = (enablePan: boolean) => {
-    setPan(enablePan);
-    stage.current?.setPan(enablePan);
   };
   const showInspector = (t: InspectorTab) => {
     if (innerWidth <= 680) setCollapsed(true);
@@ -403,14 +426,40 @@ export default function App() {
     setTab(t);
     setInspecting(true);
   };
-  const pickPart = (uuid: string) => {
-    const hide = !hidden.includes(uuid);
-    stage.current?.partVisible(uuid, !hide);
-    setHidden((h) => (hide ? [...h, uuid] : h.filter((x) => x !== uuid)));
+  const toggleObject = (uuid: string) => {
+    const visible = solo ? solo === uuid : !hidden.includes(uuid);
+    setSolo('');
+    setHidden((h) =>
+      visible ? [...new Set([...h, uuid])] : h.filter((x) => x !== uuid),
+    );
+  };
+  useEffect(() => {
+    stage.current?.showParts(new Set(hidden), solo, activeObject);
+  }, [stats, hidden, solo, activeObject]);
+  useEffect(() => {
+    stage.current?.setWireOpacity(opacity);
+    localStorage.setItem('wire-opacity', String(opacity));
+  }, [opacity]);
+  useEffect(() => {
+    stage.current?.setLightDirection(lighting.azimuth, lighting.elevation);
+  }, [lighting.azimuth, lighting.elevation]);
+  useEffect(() => {
+    let active = true;
+    setEnvironmentError('');
+    stage.current?.setEnvironment(lighting.environment).catch((e) => {
+      if (active) setEnvironmentError('HDR 加载失败 · ' + e.message);
+    });
+    return () => {
+      active = false;
+    };
+  }, [lighting.environment]);
+  const openImage = (view: ImageView, texture?: string) => {
+    if (stats) setImage({ view, texture });
   };
   const [panelSize, setPanelSize] = useState(
     () => Number(localStorage.getItem('sidebar-width')) || 0,
   );
+  const previousPanels = useRef({ left: true, right: innerWidth >= 880 });
   const appStyle = {
     '--preferred-side': panelSize
       ? `clamp(155px, ${panelSize}px, 30vw)`
@@ -492,10 +541,10 @@ export default function App() {
                 实体
               </button>
               <button
-                aria-pressed={!['material', 'solid'].includes(mode)}
+                aria-pressed={['clay', 'metal', 'pearl'].includes(mode)}
                 onClick={() => {
-                  if (['material', 'solid'].includes(mode)) setMode('clay');
-                  showInspector('display');
+                  if (!['clay', 'metal', 'pearl'].includes(mode))
+                    setMode('clay');
                 }}
               >
                 MatCap
@@ -508,22 +557,38 @@ export default function App() {
                 线框
               </button>
             </div>
-            <div className="segments navigation">
-              <button aria-pressed={!pan} onClick={() => navigate(false)}>
-                <Orbit size={14} />
-                环绕
+            <div className="segments inspect-images">
+              <button disabled={!stats} onClick={() => openImage('uv')}>
+                <Grid2X2 size={14} />
+                UV
               </button>
-              <button aria-pressed={pan} onClick={() => navigate(true)}>
-                <Hand size={14} />
-                平移
-              </button>
-              <button onClick={() => stage.current?.focus()}>
-                <Scan size={14} />
-                取景
+              <button disabled={!stats} onClick={() => openImage('texture')}>
+                <ImageIcon size={14} />
+                贴图
               </button>
             </div>
           </div>
           <div className="bar-actions">
+            {collapsed && (
+              <button
+                className="panel-restore"
+                aria-label="展开文件栏"
+                title="展开文件栏"
+                onClick={togglePanel}
+              >
+                <PanelLeftOpen size={15} />
+              </button>
+            )}
+            {!inspecting && (
+              <button
+                className="panel-restore"
+                aria-label="模型信息"
+                title="展开检查面板"
+                onClick={() => showInspector(tab)}
+              >
+                <PanelRight size={15} />
+              </button>
+            )}
             <button
               className="search-shortcut"
               aria-label="搜索文件"
@@ -532,9 +597,13 @@ export default function App() {
               <Search size={15} />
               <span>搜索</span>
             </button>
-            <button className="primary" onClick={() => open('file')}>
+            <button
+              className="primary"
+              aria-label="打开文件"
+              onClick={() => open('file')}
+            >
               <Plus size={15} />
-              打开文件
+              <span>打开文件</span>
             </button>
             <button
               className="open-folder"
@@ -574,107 +643,137 @@ export default function App() {
                 <ChevronLeft size={15} />
               </IconButton>
             </div>
-            <label className="search">
-              <Search size={15} />
-              <input
-                ref={search}
-                aria-label="搜索目录文件"
-                placeholder="搜索模型…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              {query ? (
-                <button aria-label="清空搜索" onClick={() => setQuery('')}>
-                  <X size={12} />
-                </button>
-              ) : (
-                <kbd>Ctrl K</kbd>
-              )}
-            </label>
-            <div className="library-section">
-              <div className="list-heading">
-                <Layers3 size={14} />
-                <b title={lib?.folder}>{folderName || '模型目录'}</b>
-                <small>{files.length}</small>
-              </div>
-              <div
-                ref={list}
-                className={
-                  'file-list ' +
-                  (fade.top ? 'more-above ' : '') +
-                  (fade.bottom ? 'more-below' : '')
-                }
-                onScroll={checkFade}
-              >
-                {visible.map((n) => (
-                  <div key={n}>
-                    <div
-                      className={
-                        'file-line ' + (n === selected ? 'selected' : '')
+            <div className="segments resource-tabs">
+              <button aria-pressed={!objects} onClick={() => setObjects(false)}>
+                文件
+              </button>
+              <button aria-pressed={objects} onClick={() => setObjects(true)}>
+                物体 {stats?.parts.length ?? 0}
+              </button>
+            </div>
+            {objects ? (
+              <div className="object-list">
+                {stats?.parts.map((p) => (
+                  <div
+                    key={p.uuid}
+                    className={
+                      'object-row ' +
+                      (activeObject === p.uuid ? 'selected' : '')
+                    }
+                  >
+                    <button
+                      title={p.name}
+                      aria-pressed={activeObject === p.uuid}
+                      onClick={() =>
+                        selectObject(activeObject === p.uuid ? '' : p.uuid)
                       }
                     >
-                      <button
-                        disabled={n !== selected || !stats?.parts.length}
-                        className="disclose"
-                        aria-label="查看模型部件"
-                        aria-expanded={n === selected && expanded}
-                        onClick={() => setExpanded(!expanded)}
-                      >
-                        {n === selected && expanded ? (
-                          <ChevronDown size={13} />
-                        ) : (
-                          <ChevronRight size={13} />
-                        )}
-                      </button>
-                      <button
-                        className="file-row"
-                        title={n}
-                        aria-current={n === selected}
-                        onClick={() => {
-                          select(n);
-                          setSettings(false);
-                          if (innerWidth <= 680) setCollapsed(true);
-                          host.current?.focus();
-                        }}
-                      >
-                        <Box size={15} />
-                        <span className="file-name">
-                          <bdi>{n.slice(0, n.lastIndexOf('.'))}</bdi>
-                        </span>
-                        <small>{fileType(n).toUpperCase()}</small>
-                      </button>
-                    </div>
-                    {n === selected &&
-                      expanded &&
-                      stats?.parts.map((p, i) => (
-                        <button
-                          className="part-row"
-                          key={p.uuid}
-                          aria-label={'切换显示 ' + p.name}
-                          aria-pressed={!hidden.includes(p.uuid)}
-                          onClick={() => pickPart(p.uuid)}
-                        >
-                          {hidden.includes(p.uuid) ? (
-                            <EyeOff size={13} />
-                          ) : (
-                            <Eye size={13} />
-                          )}
-                          <span>{p.name || '部件 ' + (i + 1)}</span>
-                        </button>
-                      ))}
+                      <Box size={14} />
+                      <span>{p.name}</span>
+                    </button>
+                    <button
+                      aria-label={'显示或隐藏 ' + p.name}
+                      aria-pressed={
+                        solo ? solo === p.uuid : !hidden.includes(p.uuid)
+                      }
+                      onClick={() => toggleObject(p.uuid)}
+                    >
+                      {(solo ? solo !== p.uuid : hidden.includes(p.uuid)) ? (
+                        <EyeOff size={14} />
+                      ) : (
+                        <Eye size={14} />
+                      )}
+                    </button>
+                    <button
+                      aria-label={'独显 ' + p.name}
+                      aria-pressed={solo === p.uuid}
+                      onClick={() => {
+                        setSolo(solo === p.uuid ? '' : p.uuid);
+                        selectObject(p.uuid);
+                      }}
+                    >
+                      <Focus size={14} />
+                    </button>
                   </div>
                 ))}
-                {!visible.length && (
-                  <p className="quiet">
-                    {query
-                      ? '没有匹配的文件'
-                      : lib
-                        ? '此目录没有支持的模型'
-                        : '尚未打开目录'}
-                  </p>
+                {!stats?.parts.length && (
+                  <p className="quiet">当前没有可查看的物体</p>
                 )}
               </div>
-            </div>
+            ) : (
+              <>
+                <label className="search">
+                  <Search size={15} />
+                  <input
+                    ref={search}
+                    aria-label="搜索目录文件"
+                    placeholder="搜索模型…"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                  {query ? (
+                    <button aria-label="清空搜索" onClick={() => setQuery('')}>
+                      <X size={12} />
+                    </button>
+                  ) : (
+                    <kbd>Ctrl K</kbd>
+                  )}
+                </label>
+                <div className="library-section">
+                  <div className="list-heading">
+                    <Layers3 size={14} />
+                    <b title={lib?.folder}>{folderName || '模型目录'}</b>
+                    <small>{files.length}</small>
+                  </div>
+                  <div
+                    ref={list}
+                    className={
+                      'file-list ' +
+                      (fade.top ? 'more-above ' : '') +
+                      (fade.bottom ? 'more-below' : '')
+                    }
+                    onScroll={checkFade}
+                  >
+                    {visible.map((n) => (
+                      <div key={n}>
+                        <div
+                          className={
+                            'file-line ' + (n === selected ? 'selected' : '')
+                          }
+                        >
+                          <button
+                            className="file-row"
+                            title={n}
+                            aria-current={n === selected}
+                            onClick={() => {
+                              select(n);
+                              setSettings(false);
+                              if (innerWidth <= 680) setCollapsed(true);
+                              host.current?.focus();
+                            }}
+                          >
+                            <Box size={15} />
+                            <span className="file-name">
+                              <bdi>{n.slice(0, n.lastIndexOf('.'))}</bdi>
+                            </span>
+                            <small>{fileType(n).toUpperCase()}</small>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                    {!visible.length && (
+                      <p className="quiet">
+                        {query
+                          ? '没有匹配的文件'
+                          : lib
+                            ? '此目录没有支持的模型'
+                            : '尚未打开目录'}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
             <div className="side-foot">
               <button
                 className="settings-entry"
@@ -725,15 +824,7 @@ export default function App() {
               }
             />
           </aside>
-        ) : (
-          <button
-            className="restore-side card"
-            aria-label="展开文件栏"
-            onClick={togglePanel}
-          >
-            <PanelLeftOpen size={17} />
-          </button>
-        )}
+        ) : null}
         {inspecting ? (
           <Inspector
             info={stats}
@@ -743,10 +834,12 @@ export default function App() {
             close={() => setInspecting(false)}
             mode={mode}
             setMode={setMode}
-            grid={grid}
-            setGrid={setGrid}
-            wire={wire}
-            setWire={setWire}
+            opacity={opacity}
+            setOpacity={setOpacity}
+            lighting={lighting}
+            changeLighting={setLighting}
+            environmentError={environmentError}
+            openImage={openImage}
             back={back}
             setBack={setBack}
             strength={strength}
@@ -757,7 +850,6 @@ export default function App() {
             view={view}
             setView={camera}
             multi={multi}
-            setMulti={setMulti}
             clip={clip}
             setClip={(i) => {
               setClip(i);
@@ -776,27 +868,19 @@ export default function App() {
               setPlaying(false);
             }}
           />
-        ) : (
-          <button
-            className="restore-inspector card"
-            aria-label="模型信息"
-            onClick={() => showInspector(tab)}
-          >
-            <PanelRight size={17} />
-          </button>
-        )}
+        ) : null}
         {file && (
           <>
-            <div className="orientation" title="相机朝向">
-              <div ref={cube} className="cube">
-                {['前', '后', '右', '左', '顶', '底'].map((n, i) => (
-                  <span className={'face f' + i} key={n}>
-                    {n}
-                  </span>
-                ))}
-              </div>
-            </div>
+            {stage.current && (
+              <AxisGizmo stage={stage.current} choose={camera} />
+            )}
             <div className="view-tools card">
+              {stage.current && (
+                <>
+                  <NavigationTool stage={stage.current} tool="zoom" />
+                  <NavigationTool stage={stage.current} tool="pan" />
+                </>
+              )}
               <IconButton
                 label="重新取景 (F)"
                 onClick={() => stage.current?.focus()}
@@ -935,9 +1019,18 @@ export default function App() {
                 label="切换专注视图"
                 active={collapsed && !inspecting}
                 onClick={() => {
-                  const show = collapsed && !inspecting;
-                  setCollapsed(!show);
-                  setInspecting(show);
+                  if (collapsed && !inspecting) {
+                    const { left, right } = previousPanels.current;
+                    setCollapsed(!left);
+                    setInspecting(right && (!left || innerWidth > 680));
+                  } else {
+                    previousPanels.current = {
+                      left: !collapsed,
+                      right: inspecting,
+                    };
+                    setCollapsed(true);
+                    setInspecting(false);
+                  }
                 }}
               >
                 <Maximize size={15} />
@@ -986,6 +1079,15 @@ export default function App() {
           </section>
         )}
 
+        {image && stats && (
+          <ImageViewer
+            info={stats}
+            initial={image.view}
+            selected={activeObject}
+            initialTexture={image.texture}
+            close={() => setImage(null)}
+          />
+        )}
         {dragging && (
           <div className="drop-layer">
             <FolderOpen size={28} />
