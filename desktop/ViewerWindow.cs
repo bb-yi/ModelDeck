@@ -1,0 +1,107 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace ModelDeck;
+
+sealed class ViewerWindow : Form
+{
+    const string Host = "modeldeck.example";
+    const string AssetHost = "files.modeldeck.example";
+    readonly WebView2 view = new() { Dock = DockStyle.Fill, AllowExternalDrop = true };
+    static readonly HashSet<string> Models = new(StringComparer.OrdinalIgnoreCase) { ".fbx", ".glb", ".gltf", ".obj", ".stl", ".ply" };
+    static readonly HashSet<string> Resources = new(Models, StringComparer.OrdinalIgnoreCase) { ".bin", ".mtl", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".avif", ".ktx2", ".dds", ".tga" };
+    string? directory;
+    string scope = "";
+    int openVersion;
+    readonly string? initialPath;
+
+    public ViewerWindow(string? initialPath)
+    {
+        this.initialPath = initialPath;
+        Text = "ModelDeck · 模型查看器";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        ClientSize = new Size(1240, 780);
+        MinimumSize = new Size(720, 440);
+        StartPosition = FormStartPosition.CenterScreen;
+        Controls.Add(view);
+        Shown += async (_, _) => {
+            try { await StartAsync(); }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "ModelDeck 启动失败"); Close(); }
+        };
+    }
+
+    async Task StartAsync()
+    {
+        var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ModelDeck", "WebView2");
+        var environment = await CoreWebView2Environment.CreateAsync(null, profile);
+        await view.EnsureCoreWebView2Async(environment);
+        var web = view.CoreWebView2;
+        web.Settings.AreDefaultContextMenusEnabled = false;
+        web.Settings.IsStatusBarEnabled = false;
+        web.Settings.AreBrowserAcceleratorKeysEnabled = false;
+        web.Settings.IsZoomControlEnabled = false;
+        web.NavigationStarting += (_, e) => e.Cancel = !e.Uri.StartsWith($"https://{Host}/", StringComparison.Ordinal);
+        web.NewWindowRequested += (_, e) => e.Handled = true;
+        web.SetVirtualHostNameToFolderMapping(Host, Path.Combine(AppContext.BaseDirectory, "wwwroot"), CoreWebView2HostResourceAccessKind.DenyCors);
+        web.AddWebResourceRequestedFilter($"https://{AssetHost}/assets-model/*", CoreWebView2WebResourceContext.All);
+        web.WebResourceRequested += ServeAsset;
+        web.WebMessageReceived += async (_, e) => {
+            if (new Uri(e.Source).Host != Host) return;
+            try {
+                switch (e.TryGetWebMessageAsString()) {
+                    case "ready": if (initialPath != null) await OpenAsync(initialPath); break;
+                    case "file":
+                        using (var dialog = new OpenFileDialog { Filter = "3D 模型|" + string.Join(';', Models.Select(x => "*" + x)), InitialDirectory = directory })
+                            if (dialog.ShowDialog(this) == DialogResult.OK) await OpenAsync(dialog.FileName);
+                        break;
+                    case "folder":
+                        using (var dialog = new FolderBrowserDialog { InitialDirectory = directory ?? "" })
+                            if (dialog.ShowDialog(this) == DialogResult.OK) await OpenAsync(dialog.SelectedPath);
+                        break;
+                    case "drop": if (e.AdditionalObjects?.OfType<CoreWebView2File>().FirstOrDefault() is { } file) await OpenAsync(file.Path); break;
+                }
+            } catch (Exception ex) { Post(new { kind = "error", message = ex.Message }); }
+        };
+        view.Source = new Uri($"https://{Host}/index.html");
+    }
+
+    void Post(object payload) => view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(payload));
+
+    async Task OpenAsync(string input)
+    {
+        var path = Path.GetFullPath(input);
+        bool isFolder = Directory.Exists(path);
+        if (!isFolder && (!File.Exists(path) || !Models.Contains(Path.GetExtension(path))))
+            throw new IOException("无法打开这个文件：" + Path.GetFileName(path));
+        var folder = isFolder ? path : Path.GetDirectoryName(path)!;
+        int version = ++openVersion;
+        string id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(folder.ToUpperInvariant())))[..24];
+        var files = await Task.Run(() => new DirectoryInfo(folder).EnumerateFiles()
+            .Where(f => Models.Contains(f.Extension)).Select(f => new { name = f.Name, size = f.Length, revision = f.LastWriteTimeUtc.Ticks.ToString() }).ToArray());
+        if (version != openVersion || IsDisposed) return;
+        directory = folder;
+        scope = id;
+        Post(new { kind = "library", folder, baseUrl = $"https://{AssetHost}/assets-model/{id}/", selected = isFolder ? null : Path.GetFileName(path), files });
+    }
+
+    void ServeAsset(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
+    {
+        var prefix = $"/assets-model/{scope}/";
+        var uri = new Uri(e.Request.Uri);
+        try {
+            if (directory == null || !uri.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal)) throw new FileNotFoundException();
+            var relative = Uri.UnescapeDataString(uri.AbsolutePath[prefix.Length..]);
+            var file = Path.GetFullPath(relative, directory);
+            if (!file.StartsWith((Path.EndsInDirectorySeparator(directory) ? directory : directory + Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase) || !Resources.Contains(Path.GetExtension(file))) throw new FileNotFoundException();
+            var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            string mime = Path.GetExtension(file).ToLowerInvariant() switch { ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".webp" => "image/webp", ".gltf" => "model/gltf+json", ".glb" => "model/gltf-binary", _ => "application/octet-stream" };
+            e.Response = view.CoreWebView2.Environment.CreateWebResourceResponse(stream, 200, "OK", $"Access-Control-Allow-Origin: https://modeldeck.example\r\nContent-Type: {mime}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
+            e.Response = view.CoreWebView2.Environment.CreateWebResourceResponse(null, 404, "Not Found", "Access-Control-Allow-Origin: https://modeldeck.example\r\nContent-Type: text/plain");
+        }
+    }
+}

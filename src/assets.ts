@@ -1,0 +1,195 @@
+import * as T from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import {
+  MTLLoader,
+  type MaterialInfo,
+} from 'three/addons/loaders/MTLLoader.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
+import { fileType, relativeAssetUrl } from './library';
+
+export interface ModelFile {
+  name: string;
+  size: number;
+  revision: string;
+}
+export interface Library {
+  folder: string;
+  baseUrl: string;
+  selected: string | null;
+  files: ModelFile[];
+}
+export type Appearance = 'material' | 'solid' | 'wire';
+export type Phase = (message: string) => void;
+const draco = new DRACOLoader().setDecoderPath('/decoders/draco/');
+
+const pendingWrites = new Map<string, Promise<void>>();
+async function convertFbx(
+  url: string,
+  file: ModelFile,
+  signal: AbortSignal,
+  phase: Phase,
+) {
+  const key =
+    url + '?assimp=0010&revision=' + file.revision + '&size=' + file.size;
+  const cache = await caches.open('modeldeck-fbx-v1').catch(() => null);
+  await pendingWrites.get(key);
+  const cached = await cache?.match(key);
+  if (cached) return cached.arrayBuffer();
+  signal.throwIfAborted();
+  phase('正在转换 FBX');
+  const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+    const worker = new Worker('/fbx-worker.js');
+    const abort = () => {
+      worker.terminate();
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    const finish = () => {
+      worker.terminate();
+      signal.removeEventListener('abort', abort);
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    worker.onerror = (e) => {
+      finish();
+      reject(new Error(e.message));
+    };
+    worker.onmessage = ({ data }) => {
+      finish();
+      if (data.error) reject(new Error(data.error));
+      else resolve(data.bytes);
+    };
+    worker.postMessage({ url, name: file.name });
+  });
+  if (cache) {
+    const write = (async () => {
+      await cache.put(key, new Response(bytes));
+      const keys = await cache.keys();
+      await Promise.all(
+        keys.filter((_, i) => i < keys.length - 30).map((k) => cache.delete(k)),
+      );
+    })()
+      .catch(() => {})
+      .finally(() => pendingWrites.delete(key));
+    pendingWrites.set(key, write);
+  }
+  return bytes;
+}
+
+export async function loadAsset(
+  lib: Library,
+  file: ModelFile,
+  signal: AbortSignal,
+  phase: Phase,
+) {
+  const base = lib.baseUrl,
+    url = base + encodeURIComponent(file.name);
+  const missing = new Set<string>();
+  const manager = new T.LoadingManager();
+  manager.setURLModifier((raw) => {
+    if (/^(data:|blob:)/.test(raw)) return raw;
+    const relative = raw.startsWith(base) ? raw.slice(base.length) : raw;
+    return (
+      relativeAssetUrl(relative, base) ??
+      base + '__unavailable__/' + encodeURIComponent(raw)
+    );
+  });
+  manager.onError = (address) => {
+    try {
+      missing.add(decodeURIComponent(address.replace(base, '')));
+    } catch {
+      missing.add(address);
+    }
+  };
+  const fetchFile = async (address: string) => {
+    const response = await fetch(address, { signal });
+    if (!response.ok) throw new Error('读取失败 · ' + file.name);
+    return response;
+  };
+  const ext = fileType(file.name);
+  phase('正在读取模型');
+  let object: T.Object3D;
+  if (['gltf', 'glb', 'fbx'].includes(ext)) {
+    const bytes =
+      ext === 'fbx'
+        ? await convertFbx(url, file, signal, phase)
+        : await (await fetchFile(url)).arrayBuffer();
+    signal.throwIfAborted();
+    phase('正在准备材质');
+    const gltf = new GLTFLoader(manager)
+      .setMeshoptDecoder(MeshoptDecoder)
+      .setDRACOLoader(draco);
+    object = (await gltf.parseAsync(bytes, base)).scene;
+  } else if (ext === 'obj') {
+    const text = await (await fetchFile(url)).text();
+    const obj = new OBJLoader(manager);
+    const materialInfo: Record<string, MaterialInfo> = {};
+    const materialSources = new Map<string, string>();
+    for (const match of text.matchAll(/^\s*mtllib\s+(.+?)\s*$/gim)) {
+      const ref = match[1].trim(),
+        address = relativeAssetUrl(ref, base);
+      if (!address) {
+        missing.add(ref);
+        continue;
+      }
+      const response = await fetch(address, { signal });
+      if (!response.ok) {
+        missing.add(ref);
+        continue;
+      }
+      const mtl = new MTLLoader(manager).parse(
+        await response.text(),
+        new URL('.', address).href,
+      );
+      Object.assign(materialInfo, mtl.materialsInfo);
+      for (const name of Object.keys(mtl.materialsInfo))
+        materialSources.set(name, mtl.baseUrl);
+    }
+    let idle: Promise<void> = Promise.resolve();
+    manager.onStart = () => {
+      idle = new Promise((resolve) => {
+        manager.onLoad = resolve;
+      });
+    };
+    const materials = new MTLLoader(manager).parse('', base);
+    materials.setMaterials(materialInfo);
+    for (const name of Object.keys(materialInfo)) {
+      materials.baseUrl = materialSources.get(name)!;
+      materials.create(name);
+    }
+    object = obj.setMaterials(materials).parse(text);
+    await idle;
+  } else {
+    const bytes = await (await fetchFile(url)).arrayBuffer();
+    const geometry =
+      ext === 'stl'
+        ? new STLLoader().parse(bytes)
+        : new PLYLoader().parse(bytes);
+    const colors = geometry.hasAttribute('color');
+    if (ext === 'ply' && !geometry.index) {
+      object = new T.Points(
+        geometry,
+        new T.PointsMaterial({
+          color: colors ? 0xffffff : 0xbbc6d8,
+          vertexColors: colors,
+          size: 2,
+          sizeAttenuation: false,
+        }),
+      );
+    } else {
+      if (!geometry.hasAttribute('normal')) geometry.computeVertexNormals();
+      object = new T.Mesh(
+        geometry,
+        new T.MeshStandardMaterial({
+          color: colors ? 0xffffff : 0xb9c5d4,
+          vertexColors: colors,
+          side: T.DoubleSide,
+          roughness: 0.72,
+        }),
+      );
+    }
+  }
+  return { object, missing: [...missing] };
+}
