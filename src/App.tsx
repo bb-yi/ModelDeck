@@ -169,7 +169,7 @@ export default function App() {
     [missing, setMissing] = useState<string[]>([]),
     [detail, setDetail] = useState(false);
   const [stats, setStats] = useState<ModelInfo | null>(null);
-  const [collapsed, setCollapsed] = useState(false),
+  const [collapsed, setCollapsed] = useState(() => innerWidth <= 680),
     [dragging, setDragging] = useState(false),
     [fade, setFade] = useState({ top: false, bottom: false });
   const [gpuError, setGpuError] = useState('');
@@ -204,6 +204,13 @@ export default function App() {
   );
   const togglePanel = useCallback(() => {
     setCollapsed((v) => !v);
+    if (innerWidth <= 680) setInspecting(false);
+  }, []);
+  const focusSearch = useCallback(() => {
+    setSettings(false);
+    setCollapsed(false);
+    if (innerWidth <= 680) setInspecting(false);
+    requestAnimationFrame(() => search.current?.focus());
   }, []);
   const open = useCallback((kind: 'file' | 'folder') => {
     if (bridge) bridge.postMessage(kind);
@@ -311,8 +318,7 @@ export default function App() {
       }
       if (e.ctrlKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setCollapsed(false);
-        requestAnimationFrame(() => search.current?.focus());
+        focusSearch();
         return;
       }
       if (e.key === 'Escape' && settings) {
@@ -349,7 +355,7 @@ export default function App() {
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [flip, open, togglePanel, settings]);
+  }, [flip, open, togglePanel, settings, focusSearch]);
   const checkFade = useCallback(() => {
     const el = list.current;
     if (el)
@@ -365,7 +371,7 @@ export default function App() {
     ro.observe(el);
     checkFade();
     return () => ro.disconnect();
-  }, [visible, collapsed, checkFade]);
+  }, [visible, collapsed, expanded, checkFade]);
   useEffect(() => {
     list.current
       ?.querySelector('[aria-current="true"]')
@@ -392,6 +398,8 @@ export default function App() {
     stage.current?.setPan(enablePan);
   };
   const showInspector = (t: InspectorTab) => {
+    if (innerWidth <= 680) setCollapsed(true);
+    setSettings(false);
     setTab(t);
     setInspecting(true);
   };
@@ -404,14 +412,15 @@ export default function App() {
     () => Number(localStorage.getItem('sidebar-width')) || 0,
   );
   const appStyle = {
-    '--side-w': panelSize ? `clamp(155px, ${panelSize}px, 30vw)` : undefined,
+    '--preferred-side': panelSize
+      ? `clamp(155px, ${panelSize}px, 30vw)`
+      : undefined,
   } as CSSProperties;
   const resizeSidebar = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   return (
     <Tips delayDuration={300}>
-      {' '}
       <main
         style={appStyle}
         className={
@@ -518,10 +527,7 @@ export default function App() {
             <button
               className="search-shortcut"
               aria-label="搜索文件"
-              onClick={() => {
-                setCollapsed(false);
-                requestAnimationFrame(() => search.current?.focus());
-              }}
+              onClick={focusSearch}
             >
               <Search size={15} />
               <span>搜索</span>
@@ -538,7 +544,7 @@ export default function App() {
               <FolderOpen size={15} />
               <span>文件夹</span>
             </button>
-          </div>{' '}
+          </div>
           <div className="window-actions">
             <button
               aria-label="最小化"
@@ -564,13 +570,7 @@ export default function App() {
           <aside className="side card">
             <div className="card-heading">
               <h2>资源浏览</h2>
-              <IconButton
-                label="收起文件栏"
-                onClick={() => {
-                  togglePanel();
-                  if (innerWidth < 680) setInspecting(false);
-                }}
-              >
+              <IconButton label="收起文件栏" onClick={togglePanel}>
                 <ChevronLeft size={15} />
               </IconButton>
             </div>
@@ -633,6 +633,7 @@ export default function App() {
                         onClick={() => {
                           select(n);
                           setSettings(false);
+                          if (innerWidth <= 680) setCollapsed(true);
                           host.current?.focus();
                         }}
                       >
@@ -691,6 +692,21 @@ export default function App() {
               className="resize-side"
               aria-label="调整文件栏宽度"
               onPointerDown={resizeSidebar}
+              onKeyDown={(event) => {
+                if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const width = event.currentTarget.parentElement!.offsetWidth;
+                const next = Math.max(
+                  155,
+                  Math.min(
+                    Math.round(innerWidth * 0.3),
+                    width + (event.key === 'ArrowRight' ? 12 : -12),
+                  ),
+                );
+                setPanelSize(next);
+                localStorage.setItem('sidebar-width', String(next));
+              }}
               onPointerMove={(e) => {
                 if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                   const side = e.currentTarget.parentElement!;
@@ -764,10 +780,7 @@ export default function App() {
           <button
             className="restore-inspector card"
             aria-label="模型信息"
-            onClick={() => {
-              if (innerWidth < 680) setCollapsed(true);
-              setInspecting(true);
-            }}
+            onClick={() => showInspector(tab)}
           >
             <PanelRight size={17} />
           </button>

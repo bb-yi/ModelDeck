@@ -15,9 +15,10 @@
   font-synthesis: none;
   color: hsl(var(--foreground));
   background: hsl(var(--background));
-  color-scheme: light dark;
+  color-scheme: light;
 }
 :root[data-theme='dark'] {
+  color-scheme: dark;
   --studio: radial-gradient(
     ellipse at 50% 30%,
     #343a45 0%,
@@ -77,7 +78,7 @@ svg {
 .app {
   --inset: clamp(12px, 1.6vw, 28px);
   --bar-h: clamp(52px, 6.7vh, 68px);
-  --side-w: clamp(175px, 18vw, 300px);
+  --side-w: var(--preferred-side, clamp(175px, 18vw, 300px));
   --inspector-w: clamp(220px, 19vw, 310px);
   position: relative;
   isolation: isolate;
@@ -423,6 +424,19 @@ svg {
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
+  mask-image: linear-gradient(
+    to bottom,
+    var(--list-top, black),
+    black 9px,
+    black calc(100% - 9px),
+    var(--list-bottom, black)
+  );
+}
+.file-list.more-above {
+  --list-top: transparent;
+}
+.file-list.more-below {
+  --list-bottom: transparent;
 }
 .file-list:hover,
 .file-list:focus-within {
@@ -464,19 +478,13 @@ svg {
 .part-row:hover {
   background: var(--fill);
 }
-.file-row[aria-current='true'] {
-  color: hsl(var(--primary));
-  background: hsl(var(--primary) / 0.12);
+.file-line.selected {
+  background: #3063dc;
+  color: white;
+  border-radius: 7px;
 }
-.file-row[aria-current='true']::before {
-  position: absolute;
-  left: 0;
-  top: 9px;
-  bottom: 9px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: hsl(var(--primary));
-  content: '';
+.file-line.selected :is(.disclose, .file-row > svg, small) {
+  color: inherit;
 }
 .file-name {
   min-width: 0;
@@ -575,10 +583,10 @@ svg {
   right: var(--inset);
   border-radius: 9px 0 0 9px;
 }
-.left-closed {
+.app.left-closed {
   --side-w: 0px;
 }
-.right-closed {
+.app.right-closed {
   --inspector-w: 0px;
 }
 
@@ -1072,7 +1080,7 @@ svg {
 }
 .cube {
   position: absolute;
-  inset: 10px;
+  inset: 15px;
   transform-style: preserve-3d;
   transition: transform 0.08s linear;
 }
@@ -1081,8 +1089,8 @@ svg {
   inset: 0;
   display: grid;
   place-items: center;
-  border: 1px solid #8490a244;
-  background: #f9fbf5cc;
+  border: 1px solid #adb8c5;
+  background: #f0f3f7;
   color: #526173;
   font-size: 10px;
   font-weight: 600;
@@ -1310,6 +1318,7 @@ svg {
   touch-action: none;
 }
 .ortho-area.full-view {
+  inset: 0;
   width: 100%;
   height: 100%;
 }
@@ -1404,7 +1413,7 @@ svg {
 
 @media (max-width: 1100px) {
   .app {
-    --side-w: clamp(158px, 20vw, 225px);
+    --side-w: var(--preferred-side, clamp(158px, 20vw, 225px));
     --inspector-w: clamp(205px, 24vw, 260px);
   }
   .studio-bar {
@@ -1439,13 +1448,12 @@ svg {
   .app {
     --inset: 9px;
     --bar-h: 50px;
-    --side-w: 165px;
+    --side-w: var(--preferred-side, 165px);
     --inspector-w: 214px;
   }
   .identity b,
   .studio-bar > .rule,
   .navigation,
-  .bar-actions .open-folder,
   .breadcrumb span,
   .breadcrumb em {
     display: none;
@@ -1534,9 +1542,7 @@ svg {
     right: 9px;
   }
   .navigation,
-  .bar-actions .search-shortcut,
-  .bar-actions .open-folder,
-  .window-actions button:first-child {
+  .bar-actions .search-shortcut {
     display: none;
   }
   .bar-center {
@@ -1552,9 +1558,8 @@ svg {
   .view-tools {
     right: 14px;
   }
-  .view-quads {
-    left: 12px;
-    right: 12px;
+  .breadcrumb {
+    min-width: 0;
   }
   .settings-page {
     left: 9px;
