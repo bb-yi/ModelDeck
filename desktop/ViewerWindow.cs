@@ -12,7 +12,9 @@ sealed class ViewerWindow : Form
     const string Host = "modeldeck.example";
     const string AssetHost = "files.modeldeck.example";
     readonly WebView2 view = new() { Dock = DockStyle.Fill, AllowExternalDrop = true };
-    static readonly HashSet<string> Models = new(StringComparer.OrdinalIgnoreCase) { ".fbx", ".glb", ".gltf", ".obj", ".stl", ".ply" };
+    static HashSet<string> Models => ModelAssociations.Extensions;
+    readonly CancellationTokenSource shutdown = new();
+    bool updatingAssociations;
     static readonly HashSet<string> Resources = new(Models, StringComparer.OrdinalIgnoreCase) { ".bin", ".mtl", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".avif", ".ktx2", ".dds", ".tga" };
     string? directory;
     string scope = "";
@@ -54,6 +56,7 @@ sealed class ViewerWindow : Form
             try {
                 switch (e.TryGetWebMessageAsString()) {
                     case "ready": if (initialPath != null) await OpenAsync(initialPath); break;
+                    case "defaultModels": await SetDefaultModelsAsync(); break;
                     case "file":
                         using (var dialog = new OpenFileDialog { Filter = "3D 模型|" + string.Join(';', Models.Select(x => "*" + x)), InitialDirectory = directory })
                             if (dialog.ShowDialog(this) == DialogResult.OK) await OpenAsync(dialog.FileName);
@@ -67,6 +70,30 @@ sealed class ViewerWindow : Form
             } catch (Exception ex) { Post(new { kind = "error", message = ex.Message }); }
         };
         view.Source = new Uri($"https://{Host}/index.html");
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        shutdown.Cancel();
+        base.OnFormClosed(e);
+    }
+
+    async Task SetDefaultModelsAsync()
+    {
+        if (updatingAssociations) return;
+        updatingAssociations = true;
+        void Report(string text, bool busy) {
+            if (!IsDisposed && !Disposing) Post(new { kind = "associations", text, busy });
+        }
+        var progress = new Progress<string>(message => Report(message,true));
+        string? error = null;
+        try { await Task.Run(() => ModelAssociations.Apply(((IProgress<string>)progress).Report,shutdown.Token)); }
+        catch (OperationCanceledException) { return; }
+        catch (Exception ex) { error = ex.Message; }
+        finally { updatingAssociations = false; }
+        var pending = ModelAssociations.Remaining();
+        Report(pending.Length == 0 ? $"已设为全部 {Models.Count} 种模型的默认应用" :
+            $"尚未关联 {string.Join("、", pending)}。{error}", false);
     }
 
     void Post(object payload) => view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(payload));

@@ -545,3 +545,6 @@ footer {
     font-size: 10px;
   }
 }
+
+.association-control { position: relative; }
+.association-status { position: absolute; z-index: 10; right: 0; top: calc(100% + 8px); display:flex; align-items:center; gap:8px; width:max-content; max-width:24rem; padding:8px 12px; border:1px solid var(--line); border-radius:7px; background:var(--surface); box-shadow:var(--shadow-float); }

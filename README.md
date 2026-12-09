@@ -1,6 +1,6 @@
 # ModelDeck
 
-Windows x64 本地 3D 模型查看器。支持 FBX、GLB、glTF、OBJ、STL 和 PLY。双击 ModelDeck.exe 后选择文件，或将模型与目录拖入窗口。资源管理器的“打开方式 → 选择电脑上的应用”可以指向同一个 EXE。保持 EXE 和旁边的 wwwroot、runtimes、DLL 在同一目录。
+Windows x64 本地 3D 模型查看器。支持 FBX、GLB、glTF、OBJ、STL 和 PLY。双击 ModelDeck.exe 后选择文件，或将模型与目录拖入窗口。点击工具栏的“设为默认查看器”，即可批量关联六种格式；程序会调用 Windows 默认应用界面，并回读实际打开程序。保持 EXE 和旁边的 wwwroot、runtimes、DLL 在同一目录。
 
 ## 构建与运行
 

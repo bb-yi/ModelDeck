@@ -7,6 +7,7 @@ import {
   useState,
 } from 'react';
 import {
+  AppWindow,
   Aperture,
   Box,
   Boxes,
@@ -95,6 +96,7 @@ function IconButton({
 }
 
 export default function App() {
+  const [association, setAssociation] = useState({text: '', busy: false});
   const [lib, setLib] = useState<Library | null>(null),
     [selected, select] = useState(''),
     [query, setQuery] = useState('');
@@ -160,6 +162,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     const receive: Message = ({ data }) => {
+      if (data.kind === 'associations') { setAssociation({text: data.text, busy: data.busy}); return; }
       if (data.kind === 'library') {
         const library: Library = data;
         setLib(library);
@@ -332,6 +335,14 @@ export default function App() {
           <span className="top-separator" />
           <span className="app-description">模型查看器</span>
           <div className="grow" />
+          <div className="association-control">
+            <button className="folder-button" disabled={association.busy} onClick={() => {
+              if (!bridge) return;
+              setAssociation({text:'正在检查模型关联…', busy:true});
+              bridge.postMessage('defaultModels');
+            }}><AppWindow size={16}/>设为默认查看器</button>
+            {association.text && <div className="association-status" role="status">{association.text}{!association.busy && <button aria-label="关闭关联提示" onClick={()=>setAssociation({text:'',busy:false})}><X size={14}/></button>}</div>}
+          </div>
           {folderButton}
           <button className="open-button" onClick={() => open('file')}>
             <Upload size={15} />
