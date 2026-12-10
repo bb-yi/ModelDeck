@@ -1,201 +1,249 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus, Scan, X } from "lucide-react";
 import type { ModelInfo } from "./inspect";
+import {
+  imageCanvasTransform,
+  unitUvBounds,
+  type ImageCamera,
+  type UvBounds,
+} from "./imageTransform";
 
 export type ImageView = "both" | "uv" | "texture";
 type Part = ModelInfo["parts"][number];
+type PreviewImage =
+  | HTMLImageElement
+  | ImageBitmap
+  | HTMLCanvasElement
+  | OffscreenCanvas;
+type UvRaster = { canvas: HTMLCanvasElement; bounds: UvBounds };
+const fitCamera: ImageCamera = { x: 0, y: 0, zoom: 1 };
 const rasterSize = 1024;
+const uvColor = "#92d0ff";
 
-function uvBounds(parts: Part[], layer: string) {
-  let minU = 0,
-    minV = 0,
-    maxU = 1,
-    maxV = 1;
-  for (const part of parts) {
-    const uv = part.geometry.getAttribute(layer);
-    if (!uv) continue;
-    for (let i = 0; i < uv.count; i++) {
-      const u = uv.getX(i),
-        v = uv.getY(i);
-      if (!Number.isFinite(u) || !Number.isFinite(v)) continue;
-      minU = Math.min(minU, u);
-      minV = Math.min(minV, v);
-      maxU = Math.max(maxU, u);
-      maxV = Math.max(maxV, v);
-    }
-  }
-  return { minU, minV, maxU, maxV };
-}
-
-function UvPane({
+function ImageCanvas({
   parts,
   layer,
-  zoom,
+  image,
+  view,
+  topOrigin,
+  camera,
   zoomBy,
+  panBy,
 }: {
   parts: Part[];
   layer: string;
-  zoom: number;
+  image: PreviewImage | null;
+  view: ImageView;
+  topOrigin: boolean;
+  camera: ImageCamera;
   zoomBy: (factor: number) => void;
+  panBy: (x: number, y: number) => void;
 }) {
-  const output = useRef<HTMLCanvasElement>(null),
-    raster = useRef<HTMLCanvasElement>(null);
-  const [pan, setPan] = useState({ x: 0, y: 0 }),
-    [progress, setProgress] = useState<number | null>(null);
-  const bounds = useMemo(() => uvBounds(parts, layer), [parts, layer]);
-  const totalTriangles = useMemo(
-    () =>
-      parts.reduce((total, part) => {
-        const geometry = part.geometry,
-          uv = geometry.getAttribute(layer),
-          count = Math.min(
-            geometry.drawRange.count,
-            geometry.index?.count ?? uv?.count ?? 0,
-          );
-        return total + Math.floor(count / 3);
-      }, 0),
-    [parts, layer],
-  );
+  const output = useRef<HTMLCanvasElement>(null);
+  const uv = useRef<UvRaster | null>(null);
+  const redraw = useRef<(() => void) | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
+  const showUv = view !== "texture";
 
-  useEffect(() => {
-    const target = raster.current;
-    if (!target || !totalTriangles) {
+  useLayoutEffect(() => {
+    if (!showUv || !layer) {
       setProgress(null);
       return;
     }
-    let cancelled = false,
-      frame = 0,
-      completed = 0,
-      partIndex = 0,
-      triangleIndex = 0,
-      lastReport = 0;
-    const size = rasterSize,
-      spanU = Math.max(bounds.maxU - bounds.minU, 1),
-      spanV = Math.max(bounds.maxV - bounds.minV, 1),
-      scale = Math.min((size - 48) / spanU, (size - 48) / spanV),
-      ctx = target.getContext("2d")!;
-    target.width = size;
-    target.height = size;
-    ctx.fillStyle = "#252b34";
-    ctx.fillRect(0, 0, size, size);
-    const offsetX = (size - spanU * scale) / 2,
-      offsetY = (size - spanV * scale) / 2,
-      point = (u: number, v: number) => [
-        offsetX + (u - bounds.minU) * scale,
-        size - offsetY - (v - bounds.minV) * scale,
-      ];
-    ctx.strokeStyle = "#b7c4d4";
+    const meshes = parts.flatMap(({ geometry }) => {
+      const coordinates = geometry.getAttribute(layer);
+      if (!coordinates) return [];
+      const { index, drawRange } = geometry;
+      const count = Math.min(
+        drawRange.count,
+        (index?.count ?? coordinates.count) - drawRange.start,
+      );
+      const triangles = Math.floor(count / 3);
+      return triangles > 0
+        ? [{ coordinates, index, start: drawRange.start, triangles }]
+        : [];
+    });
+    const totalTriangles = meshes.reduce((sum, mesh) => sum + mesh.triangles, 0);
+    if (!totalTriangles) {
+      setProgress(null);
+      return;
+    }
+
+    const raster = document.createElement("canvas");
+    raster.width = rasterSize;
+    raster.height = rasterSize;
+    const ctx = raster.getContext("2d")!;
+    ctx.strokeStyle = uvColor;
     ctx.lineWidth = 1.5;
-    const [left, top] = point(0, 1);
-    ctx.strokeRect(left, top, scale, scale);
-    ctx.strokeStyle = "#92d0ff";
+    const bounds = { ...unitUvBounds };
+    let boundsReady = false;
+    let meshIndex = 0;
+    let vertexIndex = 0;
+    let triangleIndex = 0;
+    let completed = 0;
+    let lastReport = 0;
+    let frame = 0;
+    let scaleU = 0;
+    let scaleV = 0;
+
     const step = () => {
-      if (cancelled) return;
-      const path = new Path2D(),
-        deadline = performance.now() + 7;
+      const deadline = performance.now() + 5;
+      // Bound the scan as well as the strokes so opening a dense mesh can paint promptly.
+      if (!boundsReady) {
+        while (meshIndex < meshes.length && performance.now() < deadline) {
+          const { coordinates } = meshes[meshIndex];
+          const end = Math.min(coordinates.count, vertexIndex + 2048);
+          for (; vertexIndex < end; vertexIndex++) {
+            const u = coordinates.getX(vertexIndex);
+            const v = coordinates.getY(vertexIndex);
+            if (!Number.isFinite(u) || !Number.isFinite(v)) continue;
+            bounds.minU = Math.min(bounds.minU, u);
+            bounds.minV = Math.min(bounds.minV, v);
+            bounds.maxU = Math.max(bounds.maxU, u);
+            bounds.maxV = Math.max(bounds.maxV, v);
+          }
+          if (vertexIndex === coordinates.count) {
+            meshIndex++;
+            vertexIndex = 0;
+          }
+        }
+        if (meshIndex < meshes.length) {
+          frame = requestAnimationFrame(step);
+          return;
+        }
+        meshIndex = 0;
+        boundsReady = true;
+        scaleU = rasterSize / (bounds.maxU - bounds.minU);
+        scaleV = rasterSize / (bounds.maxV - bounds.minV);
+        uv.current = { canvas: raster, bounds };
+      }
+
+      const path = new Path2D();
       let drawn = 0;
       while (
-        partIndex < parts.length &&
-        drawn < 5000 &&
+        meshIndex < meshes.length &&
+        drawn < 2500 &&
         performance.now() < deadline
       ) {
-        const geometry = parts[partIndex].geometry,
-          uv = geometry.getAttribute(layer),
-          index = geometry.index,
-          count = Math.min(
-            geometry.drawRange.count,
-            index?.count ?? uv?.count ?? 0,
-          );
-        if (!uv || triangleIndex + 2 >= count) {
-          partIndex++;
-          triangleIndex = 0;
-          continue;
-        }
-        const first = index ? index.getX(triangleIndex) : triangleIndex,
-          second = index ? index.getX(triangleIndex + 1) : triangleIndex + 1,
-          third = index ? index.getX(triangleIndex + 2) : triangleIndex + 2,
-          u0 = uv.getX(first),
-          v0 = uv.getY(first),
-          u1 = uv.getX(second),
-          v1 = uv.getY(second),
-          u2 = uv.getX(third),
-          v2 = uv.getY(third);
+        const { coordinates, index, start, triangles } = meshes[meshIndex];
+        const offset = start + triangleIndex * 3;
+        const a = index ? index.getX(offset) : offset;
+        const b = index ? index.getX(offset + 1) : offset + 1;
+        const c = index ? index.getX(offset + 2) : offset + 2;
+        const u0 = coordinates.getX(a),
+          v0 = coordinates.getY(a),
+          u1 = coordinates.getX(b),
+          v1 = coordinates.getY(b),
+          u2 = coordinates.getX(c),
+          v2 = coordinates.getY(c);
         if ([u0, v0, u1, v1, u2, v2].every(Number.isFinite)) {
-          const p0 = point(u0, v0),
-            p1 = point(u1, v1),
-            p2 = point(u2, v2);
-          path.moveTo(p0[0], p0[1]);
-          path.lineTo(p1[0], p1[1]);
-          path.lineTo(p2[0], p2[1]);
+          path.moveTo((u0 - bounds.minU) * scaleU, (v0 - bounds.minV) * scaleV);
+          path.lineTo((u1 - bounds.minU) * scaleU, (v1 - bounds.minV) * scaleV);
+          path.lineTo((u2 - bounds.minU) * scaleU, (v2 - bounds.minV) * scaleV);
           path.closePath();
         }
-        triangleIndex += 3;
+        triangleIndex++;
+        if (triangleIndex === triangles) {
+          meshIndex++;
+          triangleIndex = 0;
+        }
         completed++;
         drawn++;
       }
       ctx.stroke(path);
+
+      if (meshIndex === meshes.length) {
+        redraw.current?.();
+        setProgress(null);
+        return;
+      }
       const now = performance.now();
       if (now - lastReport > 80) {
         lastReport = now;
-        setProgress(
-          Math.min(100, Math.round((completed / totalTriangles) * 100)),
-        );
+        redraw.current?.();
+        setProgress(Math.floor((completed / totalTriangles) * 100));
       }
-      if (partIndex < parts.length) frame = requestAnimationFrame(step);
-      else setProgress(null);
+      frame = requestAnimationFrame(step);
     };
     setProgress(0);
     frame = requestAnimationFrame(step);
     return () => {
-      cancelled = true;
       cancelAnimationFrame(frame);
+      uv.current = null;
     };
-  }, [parts, layer, bounds, totalTriangles]);
+  }, [parts, layer, showUv]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = output.current;
     if (!el) return;
+    const ctx = el.getContext("2d")!;
     const render = () => {
-      const w = el.clientWidth,
-        h = el.clientHeight,
-        d = Math.min(2, devicePixelRatio);
-      if (!w || !h) return;
-      el.width = Math.max(1, Math.round(w * d));
-      el.height = Math.max(1, Math.round(h * d));
-      const ctx = el.getContext("2d")!;
-      ctx.setTransform(d, 0, 0, d, 0, 0);
-      ctx.fillStyle = "#252b34";
-      ctx.fillRect(0, 0, w, h);
-      if (!raster.current) return;
-      const fit = Math.min((w - 24) / rasterSize, (h - 24) / rasterSize) * zoom;
-      ctx.translate(w / 2 + pan.x, h / 2 + pan.y);
-      ctx.drawImage(
-        raster.current,
-        (-rasterSize * fit) / 2,
-        (-rasterSize * fit) / 2,
-        rasterSize * fit,
-        rasterSize * fit,
+      const width = el.clientWidth;
+      const height = el.clientHeight;
+      if (!width || !height) return;
+      const dpr = Math.min(2, devicePixelRatio);
+      const pixelWidth = Math.round(width * dpr);
+      const pixelHeight = Math.round(height * dpr);
+      if (el.width !== pixelWidth) el.width = pixelWidth;
+      if (el.height !== pixelHeight) el.height = pixelHeight;
+      ctx.setTransform(pixelWidth / width, 0, 0, pixelHeight / height, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      const raster = showUv ? uv.current : null;
+      const imageSize = image ?? { width: 1, height: 1 };
+      const { tile, uv: area } = imageCanvasTransform(
+        { width, height },
+        imageSize,
+        raster?.bounds ?? unitUvBounds,
+        topOrigin,
+        camera,
       );
+      if (image && view !== "uv") {
+        ctx.imageSmoothingEnabled = tile.width <= image.width;
+        ctx.drawImage(image, tile.left, tile.top, tile.width, tile.height);
+      }
+      if (showUv && layer) {
+        ctx.strokeStyle = "#b7c4d4";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(tile.left, tile.top, tile.width, tile.height);
+      }
+      if (raster) {
+        // The cached linework increases downward with V. Reflect it for bottom-origin UVs.
+        ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.translate(area.left, area.top + (topOrigin ? 0 : area.height));
+        ctx.scale(1, topOrigin ? 1 : -1);
+        ctx.drawImage(raster.canvas, 0, 0, area.width, area.height);
+        ctx.restore();
+      }
     };
+    redraw.current = render;
     const observer = new ResizeObserver(render);
     observer.observe(el);
     render();
     return () => observer.disconnect();
-  }, [zoom, pan, progress, parts, layer]);
+  }, [image, view, showUv, topOrigin, camera, parts, layer]);
+
+  let missing = "";
+  if (showUv && !layer) missing = "所选物体没有 UV 坐标";
+  if (view !== "uv" && !image) {
+    const notice = "没有可预览的贴图";
+    missing = missing ? `${missing} · ${notice}` : notice;
+  }
 
   return (
-    <div className="uv-canvas-wrap">
-      <canvas ref={raster} className="uv-raster" aria-hidden="true" />
+    <div className="image-area">
       <canvas
         ref={output}
-        aria-label="UV 三角网格"
+        aria-label="UV 与贴图预览"
         onWheel={(e) => zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15)}
         onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
         onPointerMove={(e) => {
           if (e.currentTarget.hasPointerCapture(e.pointerId))
-            setPan((p) => ({ x: p.x + e.movementX, y: p.y + e.movementY }));
+            panBy(e.movementX, e.movementY);
         }}
       />
+      {missing && <small className="image-notice">{missing}</small>}
       {progress !== null && (
         <small className="uv-progress">正在绘制 UV · {progress}%</small>
       )}
@@ -203,67 +251,12 @@ function UvPane({
   );
 }
 
-function TexturePane({
-  image,
-  zoom,
-  zoomBy,
-}: {
-  image: CanvasImageSource | null;
-  zoom: number;
-  zoomBy: (factor: number) => void;
-}) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  useEffect(() => {
-    const el = canvas.current;
-    if (!el) return;
-    const render = () => {
-      const w = el.clientWidth,
-        h = el.clientHeight,
-        d = Math.min(2, devicePixelRatio);
-      if (!w || !h) return;
-      el.width = Math.max(1, Math.round(w * d));
-      el.height = Math.max(1, Math.round(h * d));
-      const ctx = el.getContext("2d")!;
-      ctx.setTransform(d, 0, 0, d, 0, 0);
-      if (!image) return;
-      const { width, height } = image as CanvasImageSource & {
-        width: number;
-        height: number;
-      };
-      if (!width || !height) return;
-      const scale = Math.min((w - 24) / width, (h - 24) / height) * zoom;
-      ctx.translate(w / 2 + pan.x, h / 2 + pan.y);
-      ctx.scale(scale, scale);
-      ctx.imageSmoothingEnabled = scale <= 1;
-      ctx.drawImage(image, -width / 2, -height / 2);
-    };
-    const observer = new ResizeObserver(render);
-    observer.observe(el);
-    render();
-    return () => observer.disconnect();
-  }, [image, zoom, pan]);
-  return (
-    <div className="texture-canvas-wrap">
-      <canvas
-        ref={canvas}
-        aria-label="模型贴图像素"
-        onWheel={(e) => zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15)}
-        onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-        onPointerMove={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId))
-            setPan((p) => ({ x: p.x + e.movementX, y: p.y + e.movementY }));
-        }}
-      />
-    </div>
-  );
-}
-
 export function ImageViewer({
   info,
   initial,
-  selected,
+  selected: mesh,
   initialTexture,
+  topOrigin,
   close,
   selectObject,
 }: {
@@ -271,15 +264,15 @@ export function ImageViewer({
   initial: ImageView;
   selected: string;
   initialTexture?: string;
+  topOrigin: boolean;
   close: () => void;
   selectObject: (uuid: string) => void;
 }) {
-  const [view, setView] = useState(initial),
-    [layer, setLayer] = useState("uv"),
-    [texture, setTexture] = useState(initialTexture ?? ""),
-    [zoom, setZoom] = useState(1);
-  const mesh = selected;
-  useEffect(() => setZoom(1), [mesh]);
+  const [view, setView] = useState(initial);
+  const [layer, setLayer] = useState("uv");
+  const [texture, setTexture] = useState({ mesh, uuid: initialTexture ?? "" });
+  const [camera, setCamera] = useState(fitCamera);
+  const dialog = useRef<HTMLElement>(null);
   const parts = useMemo(
     () =>
       info.parts.filter((p) => p.uvLayers.length && (!mesh || p.uuid === mesh)),
@@ -293,43 +286,44 @@ export function ImageViewer({
   const selectedPart = info.parts.find((part) => part.uuid === mesh);
   const textures = useMemo(
     () =>
-      (selectedPart?.textureIds.length
-        ? info.textures.filter((item) =>
-            selectedPart.textureIds.includes(item.texture.uuid),
-          )
-        : selectedPart
-          ? []
-          : info.textures
-      ).sort(
-        (first, second) => texturePriority(second) - texturePriority(first),
-      ),
-    [info, mesh, selectedPart],
+      info.textures
+        .filter(
+          (item) => !selectedPart || selectedPart.textureIds.includes(item.texture.uuid),
+        )
+        .sort((first, second) => texturePriority(second) - texturePriority(first)),
+    [info, selectedPart],
   );
   const tex =
-    textures.find((item) => item.texture.uuid === texture) ?? textures[0];
-  useEffect(() => {
-    if (texture !== (tex?.texture.uuid ?? ""))
-      setTexture(tex?.texture.uuid ?? "");
-  }, [texture, tex]);
+    (texture.mesh === mesh && textures.find((item) => item.texture.uuid === texture.uuid)) ||
+    textures[0];
   const source = tex?.texture.image;
   const image =
-    source instanceof HTMLImageElement ||
+    (source instanceof HTMLImageElement &&
+      source.complete &&
+      source.naturalWidth > 0) ||
     source instanceof ImageBitmap ||
     source instanceof HTMLCanvasElement ||
     source instanceof OffscreenCanvas
       ? source
       : null;
-  const reset = () => setZoom(1);
+
+  const reset = () => setCamera(fitCamera);
   const scale = (factor: number) =>
-    setZoom((z) => Math.min(16, Math.max(0.25, z * factor)));
+    setCamera((current) => ({
+      ...current,
+      zoom: Math.min(16, Math.max(0.25, current.zoom * factor)),
+    }));
+  const pan = (x: number, y: number) =>
+    setCamera((current) => ({ ...current, x: current.x + x, y: current.y + y }));
   useLayoutEffect(() => {
-    const area = document.querySelector<HTMLElement>(".image-viewer");
-    if (!area) return;
-    area.focus();
-  }, []);
+    setCamera(fitCamera);
+    setTexture((current) => current.mesh === mesh ? current : { mesh, uuid: "" });
+  }, [mesh]);
+  useLayoutEffect(() => dialog.current?.focus(), []);
 
   return (
     <section
+      ref={dialog}
       className="image-viewer card"
       role="dialog"
       aria-label="UV 与贴图查看器"
@@ -372,10 +366,7 @@ export function ImageViewer({
             <select
               aria-label="UV 物体"
               value={mesh}
-              onChange={(e) => {
-                selectObject(e.target.value);
-                reset();
-              }}
+              onChange={(e) => selectObject(e.target.value)}
             >
               <option value="">全部物体</option>
               {info.parts.map((part) => (
@@ -404,7 +395,7 @@ export function ImageViewer({
           <select
             aria-label="模型贴图"
             value={tex?.texture.uuid ?? ""}
-            onChange={(e) => setTexture(e.target.value)}
+            onChange={(e) => setTexture({ mesh, uuid: e.target.value })}
             disabled={!textures.length}
           >
             {textures.map((item) => (
@@ -415,55 +406,26 @@ export function ImageViewer({
           </select>
         )}
       </div>
-      <div className={"image-panes " + (view === "both" ? "" : "single")}>
-        {view !== "texture" && (
-          <section className="image-pane" key={`uv-${mesh}`}>
-            <header>
-              <b>UV 展开</b>
-              <span>{channel || "无 UV"}</span>
-            </header>
-            <div className="image-area uv-area">
-              {channel ? (
-                <UvPane
-                  parts={parts}
-                  layer={channel}
-                  zoom={zoom}
-                  zoomBy={scale}
-                />
-              ) : (
-                <span>所选物体没有 UV 坐标</span>
-              )}
-            </div>
-          </section>
-        )}
-        {view !== "uv" && (
-          <section className="image-pane" key={`texture-${mesh}`}>
-            <header>
-              <b>贴图预览</b>
-              <span>{tex ? `${tex.width} × ${tex.height}` : "无贴图"}</span>
-            </header>
-            <div className="image-area texture-area">
-              {image ? (
-                <TexturePane image={image} zoom={zoom} zoomBy={scale} />
-              ) : (
-                <span>
-                  {mesh ? "所选物体没有贴图" : "此贴图没有可预览的图像"}
-                </span>
-              )}
-            </div>
-          </section>
-        )}
-      </div>
+      <ImageCanvas
+        parts={parts}
+        layer={channel}
+        image={image}
+        view={view}
+        topOrigin={topOrigin}
+        camera={camera}
+        zoomBy={scale}
+        panBy={pan}
+      />
       <footer>
-        <small>
-          {view === "both"
-            ? "拖动平移 · 滚轮缩放 · 贴图按物体关联筛选"
-            : (tex?.uses.join(" / ") ?? "UV 空间 · 0–1 参考框")}
+        <small title={view !== "uv" ? tex?.uses.join(" / ") : undefined}>
+          {view !== "uv" && image
+            ? `${image.width} × ${image.height}`
+            : "拖动平移 · 滚轮缩放"}
         </small>
         <button aria-label="缩小图像" onClick={() => scale(1 / 1.25)}>
           <Minus size={14} />
         </button>
-        <output>{Math.round(zoom * 100)}%</output>
+        <output>{Math.round(camera.zoom * 100)}%</output>
         <button aria-label="放大图像" onClick={() => scale(1.25)}>
           <Plus size={14} />
         </button>

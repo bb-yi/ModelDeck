@@ -880,8 +880,7 @@ svg {
   gap: 9px;
   min-width: 0;
 }
-.image-title small,
-.image-pane > header span {
+.image-title small {
   max-width: 180px;
   overflow: hidden;
   color: hsl(var(--muted-foreground));
@@ -905,42 +904,12 @@ svg {
 .image-options:empty {
   display: none;
 }
-.image-panes {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  flex: 1;
-  min-height: 0;
-}
-.image-panes.single {
-  grid-template-columns: minmax(0, 1fr);
-}
-.image-pane {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
-.image-pane + .image-pane {
-  border-left: 1px solid var(--line);
-}
-.image-pane > header {
-  min-height: 32px;
-  flex: none;
-  justify-content: space-between;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--line);
-  font-size: 10px;
-}
 .image-area {
   position: relative;
   min-height: 0;
   flex: 1;
   background: repeating-conic-gradient(#242a33 0 25%, #2c333d 0 50%) 0 0/20px
     20px;
-}
-.texture-area {
-  background: repeating-conic-gradient(#3a404a 0 25%, #2b3038 0 50%) 0 0/18px
-    18px;
 }
 .image-area canvas {
   position: absolute;
@@ -950,21 +919,8 @@ svg {
   cursor: grab;
   touch-action: none;
 }
-.uv-canvas-wrap {
-  position: absolute;
-  inset: 0;
-}
-.uv-area {
-  background: #252b34;
-}
-.texture-canvas-wrap {
-  position: absolute;
-  inset: 0;
-}
-.uv-raster {
-  display: none !important;
-}
-.uv-progress {
+.uv-progress,
+.image-notice {
   position: absolute;
   left: 9px;
   top: 8px;
@@ -975,6 +931,10 @@ svg {
   background: var(--surface);
   font-size: 10px;
   pointer-events: none;
+}
+.image-notice {
+  top: auto;
+  bottom: 9px;
 }
 .inspect-images button {
   gap: 5px;
@@ -987,14 +947,6 @@ svg {
 }
 .image-area canvas:active {
   cursor: grabbing;
-}
-.image-area > span {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  color: white;
-  pointer-events: none;
 }
 .image-viewer footer small {
   flex: 1;
@@ -1807,9 +1759,6 @@ svg {
   }
   .image-viewer {
     inset: calc(var(--inset) + var(--bar-h) + 5px) 9px 60px;
-  }
-  .image-panes {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
   .image-title small {
     display: none;

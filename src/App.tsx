@@ -455,7 +455,7 @@ export default function App() {
   }, [lighting.environment]);
   const openImage = (view: ImageView, texture?: string) => {
     if (stats) {
-      setImage({ view: "both", texture });
+      setImage({ view, texture });
       if (innerWidth <= 680) setInspecting(false);
     }
   };
@@ -564,7 +564,7 @@ export default function App() {
               </button>
             </div>
             <div className="segments inspect-images">
-              <button disabled={!stats} onClick={() => openImage("uv")}>
+              <button disabled={!stats} onClick={() => openImage("both")}>
                 <Grid2X2 size={14} />
                 UV
               </button>
@@ -1086,12 +1086,14 @@ export default function App() {
           </section>
         )}
 
-        {image && stats && (
+        {image && stats && file && (
           <ImageViewer
+            key={image.texture ?? image.view}
             info={stats}
             initial={image.view}
             selected={activeObject}
             initialTexture={image.texture}
+            topOrigin={["fbx", "glb", "gltf"].includes(fileType(file.name))}
             close={() => setImage(null)}
             selectObject={selectObject}
           />
