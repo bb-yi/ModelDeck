@@ -34,12 +34,15 @@ import {
 } from "./stage";
 import { Tips } from "./ui";
 import {
+  attributeConfigForGeometryAttribute,
   clampSplitRatio,
   closeImageWorkspace,
+  defaultAttributeConfig,
   defaultSplitRatio,
   openImageWorkspace,
   setWorkspaceLayout,
   toggleSplitMaximize,
+  type AttributeConfig,
   type ImagePanelState,
   type WorkspaceLayout,
 } from "./workspaceState";
@@ -82,7 +85,11 @@ export default function App() {
     [strength, setStrength] = useState(0.65),
     [objects, setObjects] = useState(false),
     [activeObject, selectObject] = useState(""),
+    [hoveredObject, setHoveredObject] = useState(""),
     [solo, setSolo] = useState(""),
+    [attributeConfig, setAttributeConfig] = useState<AttributeConfig>(
+      defaultAttributeConfig,
+    ),
     [imagePanel, setImagePanel] = useState<ImagePanelState>(initialImagePanel),
     [splitRatio, setSplitRatio] = useState(() => {
       const saved = Number(localStorage.getItem("split-ratio"));
@@ -189,7 +196,10 @@ export default function App() {
     [visible, selected],
   );
   const togglePanel = useCallback(() => {
-    setCollapsed((v) => !v);
+    setCollapsed((v) => {
+      if (!v) setHoveredObject("");
+      return !v;
+    });
     if (innerWidth <= 680) setInspecting(false);
   }, []);
   const focusSearch = useCallback(() => {
@@ -247,6 +257,12 @@ export default function App() {
     localStorage.setItem("mode", mode);
   }, [mode]);
   useEffect(() => {
+    stage.current?.setAttributeConfig(attributeConfig);
+  }, [attributeConfig]);
+  useEffect(() => {
+    stage.current?.setHoveredObject(hoveredObject);
+  }, [hoveredObject]);
+  useEffect(() => {
     stage.current?.setGrid(grid);
     localStorage.setItem("grid", grid ? "on" : "off");
   }, [grid]);
@@ -264,7 +280,13 @@ export default function App() {
     setBones(false);
     setHidden([]);
     selectObject("");
+    setHoveredObject("");
     setSolo("");
+    setAttributeConfig((current) => ({
+      ...current,
+      uvLayer: "uv",
+      customAttribute: "",
+    }));
     setImagePanel(initialImagePanel);
     setStats(null);
     setMissing([]);
@@ -382,6 +404,21 @@ export default function App() {
     setView(v);
     setMulti(false);
   };
+  const changeMode = useCallback((nextMode: Appearance) => {
+    setMode(nextMode);
+    if (nextMode === "attribute") {
+      setTab("display");
+      if (innerWidth >= 880) setInspecting(true);
+    }
+  }, []);
+  const inspectAttribute = useCallback((attributeName: string) => {
+    setAttributeConfig((current) =>
+      attributeConfigForGeometryAttribute(current, attributeName),
+    );
+    setMode("attribute");
+    setTab("display");
+    setInspecting(true);
+  }, []);
   const toggleInspector = useCallback(() => {
     setSettings(false);
     setInspecting((open) => {
@@ -488,7 +525,7 @@ export default function App() {
           selected={selected}
           fileSize={file?.size}
           mode={mode}
-          setMode={setMode}
+          setMode={changeMode}
           wire={wire}
           setWire={setWire}
           hasModel={Boolean(stats)}
@@ -522,6 +559,8 @@ export default function App() {
               stats={stats}
               activeObject={activeObject}
               selectObject={selectObject}
+              hoveredObject={hoveredObject}
+              setHoveredObject={setHoveredObject}
               hidden={hidden}
               solo={solo}
               setSolo={setSolo}
@@ -807,7 +846,10 @@ export default function App() {
               setTab={setTab}
               close={() => setInspecting(false)}
               mode={mode}
-              setMode={setMode}
+              setMode={changeMode}
+              attributeConfig={attributeConfig}
+              setAttributeConfig={setAttributeConfig}
+              inspectAttribute={inspectAttribute}
               wire={wire}
               opacity={opacity}
               setOpacity={setOpacity}

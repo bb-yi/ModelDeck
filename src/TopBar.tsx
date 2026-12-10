@@ -109,6 +109,13 @@ export function TopBar({
           >
             MatCap
           </button>
+          <button
+            aria-pressed={shadingGroup === "attribute"}
+            title="在 3D 视口可视化顶点色、法线、位置、UV 等顶点属性"
+            onClick={() => setMode(selectShadingGroup(mode, "attribute"))}
+          >
+            属性
+          </button>
           <i className="seg-rule" aria-hidden="true" />
           <button
             aria-pressed={wire}

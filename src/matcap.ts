@@ -7,6 +7,7 @@ export const surfaceNames = {
   clay: '红蜡 MatCap',
   pearl: '瓷白 MatCap',
   metal: '铬金属 MatCap',
+  attribute: '属性可视化',
 } as const;
 export type Appearance = keyof typeof surfaceNames;
 export type MatcapName = 'clay' | 'pearl' | 'metal';

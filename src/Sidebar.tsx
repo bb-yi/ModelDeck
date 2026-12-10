@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useMemo, type RefObject } from "react";
 import {
   Box,
   ChevronLeft,
@@ -14,7 +14,10 @@ import {
 import type { ModelInfo } from "./inspect";
 import type { Library } from "./assets";
 import { fileType } from "./library";
-import { resolveObjectSelection } from "./workspaceState";
+import {
+  formatObjectLabels,
+  resolveObjectSelection,
+} from "./workspaceState";
 
 export function Sidebar({
   lib,
@@ -30,6 +33,8 @@ export function Sidebar({
   stats,
   activeObject,
   selectObject,
+  hoveredObject,
+  setHoveredObject,
   hidden,
   solo,
   setSolo,
@@ -61,6 +66,8 @@ export function Sidebar({
   stats: ModelInfo | null;
   activeObject: string;
   selectObject: (uuid: string) => void;
+  hoveredObject: string;
+  setHoveredObject: (uuid: string) => void;
   hidden: string[];
   solo: string;
   setSolo: (uuid: string) => void;
@@ -79,6 +86,11 @@ export function Sidebar({
   onResizePointerMove: (e: React.PointerEvent<HTMLButtonElement>) => void;
   onResizePointerUp: () => void;
 }) {
+  const objectLabels = useMemo(
+    () => formatObjectLabels(stats?.parts.map((part) => part.name) ?? [], 20),
+    [stats],
+  );
+
   return (
     <aside className="side" aria-label="资源浏览栏">
       <div className="pane-heading">
@@ -93,7 +105,13 @@ export function Sidebar({
         </button>
       </div>
       <div className="segments resource-tabs">
-        <button aria-pressed={!objects} onClick={() => setObjects(false)}>
+        <button
+          aria-pressed={!objects}
+          onClick={() => {
+            setHoveredObject("");
+            setObjects(false);
+          }}
+        >
           文件
         </button>
         <button aria-pressed={objects} onClick={() => setObjects(true)}>
@@ -101,7 +119,10 @@ export function Sidebar({
         </button>
       </div>
       {objects ? (
-        <div className="object-list">
+        <div
+          className="object-list"
+          onPointerLeave={() => setHoveredObject("")}
+        >
           {stats?.parts.length ? (
             <>
               <div
@@ -109,11 +130,13 @@ export function Sidebar({
                   "object-row object-all " +
                   (!activeObject && !solo ? "selected" : "")
                 }
+                onPointerEnter={() => setHoveredObject("")}
               >
                 <button
                   title="查看全部物体"
                   aria-pressed={!activeObject && !solo}
                   onClick={() => {
+                    setHoveredObject("");
                     selectObject("");
                     setSolo("");
                   }}
@@ -123,54 +146,66 @@ export function Sidebar({
                   <small className="object-count">{stats.parts.length}</small>
                 </button>
               </div>
-              {stats.parts.map((p) => (
-                <div
-                  key={p.uuid}
-                  className={
-                    "object-row " + (activeObject === p.uuid ? "selected" : "")
-                  }
-                >
-                  <button
-                    title={p.name}
-                    aria-pressed={activeObject === p.uuid}
-                    onClick={() =>
-                      selectObject(resolveObjectSelection(activeObject, p.uuid))
+              {stats.parts.map((p, partIndex) => {
+                const displayName = objectLabels[partIndex] ?? p.name;
+                return (
+                  <div
+                    key={p.uuid}
+                    className={
+                      "object-row " +
+                      (activeObject === p.uuid ? "selected " : "") +
+                      (hoveredObject === p.uuid ? "hovered" : "")
+                    }
+                    onPointerEnter={() => setHoveredObject(p.uuid)}
+                    onPointerLeave={() =>
+                      setHoveredObject(hoveredObject === p.uuid ? "" : hoveredObject)
                     }
                   >
-                    <Box size={14} />
-                    <span>{p.name}</span>
-                  </button>
-                  <button
-                    aria-label={"显示或隐藏 " + p.name}
-                    title={
-                      (solo ? solo !== p.uuid : hidden.includes(p.uuid))
-                        ? "显示物体"
-                        : "隐藏物体"
-                    }
-                    aria-pressed={
-                      solo ? solo === p.uuid : !hidden.includes(p.uuid)
-                    }
-                    onClick={() => toggleObject(p.uuid)}
-                  >
-                    {(solo ? solo !== p.uuid : hidden.includes(p.uuid)) ? (
-                      <EyeOff size={14} />
-                    ) : (
-                      <Eye size={14} />
-                    )}
-                  </button>
-                  <button
-                    aria-label={"独显 " + p.name}
-                    title={solo === p.uuid ? "退出独显" : "独显此物体"}
-                    aria-pressed={solo === p.uuid}
-                    onClick={() => {
-                      setSolo(solo === p.uuid ? "" : p.uuid);
-                      selectObject(p.uuid);
-                    }}
-                  >
-                    <Focus size={14} />
-                  </button>
-                </div>
-              ))}
+                    <button
+                      title={p.name}
+                      data-full-name={p.name}
+                      aria-pressed={activeObject === p.uuid}
+                      onClick={() =>
+                        selectObject(
+                          resolveObjectSelection(activeObject, p.uuid),
+                        )
+                      }
+                    >
+                      <Box size={14} />
+                      <span>{displayName}</span>
+                    </button>
+                    <button
+                      aria-label={"显示或隐藏 " + p.name}
+                      title={
+                        (solo ? solo !== p.uuid : hidden.includes(p.uuid))
+                          ? "显示物体"
+                          : "隐藏物体"
+                      }
+                      aria-pressed={
+                        solo ? solo === p.uuid : !hidden.includes(p.uuid)
+                      }
+                      onClick={() => toggleObject(p.uuid)}
+                    >
+                      {(solo ? solo !== p.uuid : hidden.includes(p.uuid)) ? (
+                        <EyeOff size={14} />
+                      ) : (
+                        <Eye size={14} />
+                      )}
+                    </button>
+                    <button
+                      aria-label={"独显 " + p.name}
+                      title={solo === p.uuid ? "退出独显" : "独显此物体"}
+                      aria-pressed={solo === p.uuid}
+                      onClick={() => {
+                        setSolo(solo === p.uuid ? "" : p.uuid);
+                        selectObject(p.uuid);
+                      }}
+                    >
+                      <Focus size={14} />
+                    </button>
+                  </div>
+                );
+              })}
             </>
           ) : (
             <p className="quiet">当前没有可查看的物体</p>

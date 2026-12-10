@@ -2,7 +2,41 @@ import type { Appearance } from "./matcap";
 
 export type WorkspaceLayout = "3d" | "split" | "2d";
 export type ImageView = "both" | "uv" | "texture";
-export type ShadingGroup = "material" | "solid" | "matcap";
+export type ShadingGroup = "material" | "solid" | "matcap" | "attribute";
+
+export type AttributeMode = "color" | "normal" | "position" | "uv" | "custom";
+export type ColorChannel = "rgb" | "r" | "g" | "b" | "a";
+export type VectorChannel = "rgb" | "x" | "y" | "z";
+export type CustomChannel = "rgb" | "x" | "y" | "z" | "w";
+export type NormalSpace = "world" | "local" | "view" | "tangent";
+export type PositionSpace = "bounds" | "world" | "local";
+export type UvDisplayMode = "rg" | "checker";
+
+export interface AttributeConfig {
+  mode: AttributeMode;
+  colorChannel: ColorChannel;
+  normalSpace: NormalSpace;
+  normalChannel: VectorChannel;
+  positionSpace: PositionSpace;
+  positionChannel: VectorChannel;
+  uvLayer: string;
+  uvMode: UvDisplayMode;
+  customAttribute: string;
+  customChannel: CustomChannel;
+}
+
+export const defaultAttributeConfig: AttributeConfig = {
+  mode: "color",
+  colorChannel: "rgb",
+  normalSpace: "world",
+  normalChannel: "rgb",
+  positionSpace: "bounds",
+  positionChannel: "rgb",
+  uvLayer: "uv",
+  uvMode: "rg",
+  customAttribute: "",
+  customChannel: "rgb",
+};
 
 export interface ImagePanelState {
   layout: WorkspaceLayout;
@@ -77,6 +111,7 @@ export function shouldShowUvLayerSelect(layers: readonly string[]) {
 
 export function getShadingGroup(mode: Appearance): ShadingGroup {
   if (mode === "material") return "material";
+  if (mode === "attribute") return "attribute";
   if (mode === "clay" || mode === "pearl" || mode === "metal") return "matcap";
   return "solid";
 }
@@ -86,6 +121,7 @@ export function selectShadingGroup(
   group: ShadingGroup,
 ): Appearance {
   if (group === "material") return "material";
+  if (group === "attribute") return "attribute";
   if (group === "matcap") {
     return getShadingGroup(current) === "matcap" ? current : "clay";
   }
@@ -129,4 +165,98 @@ export function formatTextureLabel(rawName: string, maxLength = 26) {
     lead = lead.slice(0, -1);
   }
   return `${lead}…${tail}`;
+}
+
+export function commonPrefixLength(names: readonly string[]) {
+  if (names.length < 2) return 0;
+  let prefix = names[0];
+  for (let i = 1; i < names.length && prefix.length > 0; i++) {
+    const current = names[i];
+    let j = 0;
+    const limit = Math.min(prefix.length, current.length);
+    while (j < limit && prefix[j] === current[j]) j++;
+    prefix = prefix.slice(0, j);
+  }
+  return prefix.length;
+}
+
+export function formatObjectLabels(
+  names: readonly string[],
+  maxLength = 18,
+): string[] {
+  const trimmed = names.map((name) => name.trim());
+  const sharedLen = commonPrefixLength(trimmed);
+  const needsCompact = trimmed.some((name) => name.length > maxLength);
+
+  if (trimmed.length >= 2 && sharedLen >= 6 && needsCompact) {
+    // Keep a short recognizable head of the shared prefix plus the unique tail.
+    const headLen = Math.min(5, Math.max(3, Math.floor(maxLength * 0.28)));
+    return trimmed.map((name) => {
+      if (name.length <= maxLength) return name;
+      let suffix = name.slice(sharedLen);
+      // Include a small anchor before the diff point if it's after a delimiter or digits.
+      let anchorStart = sharedLen;
+      while (
+        anchorStart > headLen + 2 &&
+        sharedLen - anchorStart < 3 &&
+        !/[_\-. /]/.test(name[anchorStart - 1])
+      ) {
+        anchorStart--;
+      }
+      if (
+        anchorStart > headLen + 1 &&
+        /[_\-. /]/.test(name[anchorStart - 1])
+      ) {
+        anchorStart--;
+      }
+      suffix = name.slice(anchorStart);
+      const tailBudget = Math.max(8, maxLength - headLen - 1);
+      if (suffix.length > tailBudget) {
+        suffix = suffix.slice(-tailBudget);
+      }
+      let head = name.slice(0, headLen);
+      if (head.endsWith("_") || head.endsWith("-")) head = head.slice(0, -1);
+      return `${head}…${suffix}`;
+    });
+  }
+
+  return trimmed.map((name) => {
+    if (name.length <= maxLength || maxLength < 10) return name;
+    const headLen = Math.min(5, Math.max(3, Math.floor(maxLength * 0.28)));
+    const tailBudget = maxLength - headLen - 1;
+    let tail = name.slice(-tailBudget);
+    const delimiterOffset = tail.slice(0, 3).search(/[_\-. ]/);
+    if (delimiterOffset > 0 && tail.length - delimiterOffset >= 8) {
+      tail = tail.slice(delimiterOffset);
+    }
+    let head = name.slice(0, headLen);
+    if (head.endsWith("_") || head.endsWith("-")) head = head.slice(0, -1);
+    return `${head}…${tail}`;
+  });
+}
+
+export function attributeConfigForGeometryAttribute(
+  current: AttributeConfig,
+  attributeName: string,
+): AttributeConfig {
+  if (attributeName === "color") {
+    return { ...current, mode: "color" };
+  }
+  if (attributeName === "normal") {
+    return { ...current, mode: "normal", normalSpace: "world" };
+  }
+  if (attributeName === "tangent") {
+    return { ...current, mode: "normal", normalSpace: "tangent" };
+  }
+  if (attributeName === "position") {
+    return { ...current, mode: "position", positionSpace: "bounds" };
+  }
+  if (/^uv\d*$/.test(attributeName)) {
+    return { ...current, mode: "uv", uvLayer: attributeName };
+  }
+  return {
+    ...current,
+    mode: "custom",
+    customAttribute: attributeName,
+  };
 }

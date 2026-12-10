@@ -650,7 +650,7 @@ svg {
 .inspect-tabs {
   flex: none;
   display: grid;
-  grid-template-columns: 1fr 1fr 1.25fr;
+  grid-template-columns: 0.78fr 0.78fr 1.44fr;
   gap: 2px;
   margin: 0 0 6px;
   padding: 2px;
@@ -661,6 +661,10 @@ svg {
 .inspect-tabs button {
   min-width: 0;
   height: 25px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   padding: 0 4px;
   overflow: hidden;
   border-radius: 5px;
@@ -669,6 +673,20 @@ svg {
   white-space: nowrap;
   font-size: 11px;
   font-weight: 500;
+}
+.tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: hsl(var(--primary) / 0.14);
+  color: hsl(var(--primary));
+  font-size: 9.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .inspect-tabs button[aria-pressed="true"] {
   color: hsl(var(--foreground));
@@ -1451,31 +1469,256 @@ svg {
 .morph-section {
   border-bottom: 0;
 }
-.morph-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 3px 6px;
+.morph-header {
+  display: flex;
   align-items: center;
-  padding: 6px 0;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
 }
-.morph-row > span {
+.morph-header h3 {
+  margin: 0;
+  flex: 1;
+}
+.morph-reset-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+  color: hsl(var(--foreground));
+  font-size: 10px;
+  font-weight: 500;
+}
+.morph-reset-all:hover:not(:disabled) {
+  background: var(--fill-hover);
+  border-color: hsl(var(--primary) / 0.4);
+}
+.morph-reset-all:disabled {
+  opacity: 0.45;
+}
+.morph-search {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: hsl(var(--background));
+  color: hsl(var(--muted-foreground));
+}
+.morph-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: hsl(var(--foreground));
+  font-size: 11px;
+}
+.morph-search button {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: inherit;
+}
+.morph-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.morph-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: hsl(var(--muted) / 0.42);
+}
+.morph-item.active {
+  border-color: hsl(var(--primary) / 0.35);
+  background: hsl(var(--primary) / 0.06);
+}
+.morph-item-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.morph-name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10px;
+  font-size: 10.5px;
+  font-weight: 520;
 }
-.morph-row > input {
-  grid-column: 1 / -1;
+.morph-badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 99px;
+  background: hsl(var(--primary) / 0.14);
+  color: hsl(var(--primary));
+  font-size: 9px;
+}
+.morph-value {
+  flex: none;
+  color: hsl(var(--muted-foreground));
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+.morph-zero {
+  flex: none;
+  width: 19px;
+  height: 19px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: hsl(var(--muted-foreground));
+}
+.morph-zero.lit {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 0.12);
+}
+.morph-zero.lit:hover {
+  background: hsl(var(--primary) / 0.22);
+}
+.morph-zero:disabled {
+  opacity: 0.3;
+}
+.morph-item input[type="range"] {
   width: 100%;
   height: 13px;
   margin: 0;
 }
-.morph-row > small {
-  grid-column: 1 / -1;
+.morph-mesh {
   overflow: hidden;
-  color: hsl(var(--muted-foreground));
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: hsl(var(--muted-foreground));
+  font-size: 9px;
+}
+
+.object-row.hovered:not(.selected) {
+  background: hsl(190 95% 48% / 0.14);
+  box-shadow: inset 2px 0 0 #00c4e6;
+}
+.object-row.hovered.selected {
+  box-shadow: inset 2px 0 0 #ffd166;
+}
+
+.attribute-controls {
+  gap: 8px;
+}
+.attr-mode-segments {
+  grid-template-columns: repeat(5, 1fr);
+}
+.attr-mode-segments button {
+  padding: 0 2px;
+  font-size: 10px;
+}
+.attr-sub-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.attr-channel-segments {
+  display: flex;
+  width: 100%;
+}
+.attr-channel-segments button {
+  flex: 1;
+  min-width: 0;
+  padding: 0 3px;
+  font-size: 10px;
+}
+.attr-select-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: hsl(var(--muted-foreground));
+}
+.attr-select-row select {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  font-size: 10.5px;
+}
+.attr-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding: 6px 8px;
+  border: 1px solid hsl(36 85% 48% / 0.35);
+  border-radius: 6px;
+  background: hsl(36 85% 48% / 0.1);
+  color: hsl(34 75% 42%);
+  font-size: 10px;
+  line-height: 1.45;
+}
+[data-theme="dark"] .attr-warning {
+  color: #f3c46b;
+}
+.attr-warning > svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.attr-summary-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 2px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.attr-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.attr-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: hsl(var(--muted) / 0.6);
+  color: hsl(var(--foreground));
+  font-size: 10px;
+  transition: border-color 0.15s, background 0.15s;
+}
+.attr-chip:hover {
+  border-color: hsl(var(--primary) / 0.55);
+  background: hsl(var(--primary) / 0.12);
+}
+.attr-chip > svg {
+  color: hsl(var(--primary));
+  flex: none;
+}
+.attr-chip b {
+  font-weight: 560;
+}
+.attr-chip small {
+  color: hsl(var(--muted-foreground));
   font-size: 9px;
 }
 

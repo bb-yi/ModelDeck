@@ -1,8 +1,8 @@
-import { useReducer } from 'react';
 import {
   Activity,
   Box,
   Camera,
+  Eye,
   Film,
   Palette,
   Sun,
@@ -11,12 +11,15 @@ import {
 import type { ModelInfo } from './inspect';
 import type { Appearance } from './assets';
 import { SurfacePicker } from './SurfacePicker';
+import { AttributeControls } from './AttributeControls';
+import { MorphControls } from './MorphControls';
 import { LightControls, type Lighting } from './LightControls';
 import type { ImageView } from './ImageViewer';
 import type { Backdrop, CameraView, Stage } from './stage';
 import {
   formatTextureLabel,
   hasContextualShadingControls,
+  type AttributeConfig,
 } from './workspaceState';
 
 export type InspectorTab = 'display' | 'summary' | 'rig';
@@ -30,6 +33,9 @@ export function Inspector({
   close,
   mode,
   setMode,
+  attributeConfig,
+  setAttributeConfig,
+  inspectAttribute,
   wire,
   opacity,
   setOpacity,
@@ -58,6 +64,9 @@ export function Inspector({
   close: () => void;
   mode: Appearance;
   setMode: (mode: Appearance) => void;
+  attributeConfig: AttributeConfig;
+  setAttributeConfig: (config: AttributeConfig) => void;
+  inspectAttribute: (attributeName: string) => void;
   wire: boolean;
   opacity: number;
   setOpacity: (value: number) => void;
@@ -78,11 +87,9 @@ export function Inspector({
   setBones: (value: boolean) => void;
   pause: () => void;
 }) {
-  const [, refresh] = useReducer((value) => value + 1, 0);
   const showShadingOptions = hasContextualShadingControls(mode, wire);
-  const hasRigData = Boolean(
-    info && (info.clips.length || info.bones.length || info.morphs.length),
-  );
+  const rigBadge =
+    (info?.morphGroups.length ?? 0) + (info?.clips.length ?? 0);
 
   return (
     <aside className="inspector" aria-label="模型检查面板">
@@ -108,7 +115,14 @@ export function Inspector({
               ? '视口'
               : item === 'summary'
                 ? '属性'
-                : '骨骼动画'}
+                : (
+                    <>
+                      动画 / 形态键
+                      {rigBadge > 0 && (
+                        <small className="tab-badge">{rigBadge}</small>
+                      )}
+                    </>
+                  )}
           </button>
         ))}
       </nav>
@@ -119,9 +133,17 @@ export function Inspector({
               <section className="inspector-section">
                 <h3>
                   <Palette size={14} />
-                  着色参数
+                  {mode === 'attribute' ? '属性可视化' : '着色参数'}
                 </h3>
-                <SurfacePicker mode={mode} choose={setMode} />
+                {mode === 'attribute' ? (
+                  <AttributeControls
+                    info={info}
+                    config={attributeConfig}
+                    onChange={setAttributeConfig}
+                  />
+                ) : (
+                  <SurfacePicker mode={mode} choose={setMode} />
+                )}
                 {wire && (
                   <label className="range-row">
                     <span>线框不透明度</span>
@@ -279,16 +301,44 @@ export function Inspector({
                     </div>
                   </dl>
                 </section>
-                <details className="data-group">
+                <details className="data-group" open={info.vertexAttributes.length > 0}>
                   <summary>
                     网格属性 <span>{info.parts.length}</span>
                   </summary>
+                  {info.vertexAttributes.length > 0 && (
+                    <div className="attr-summary-block">
+                      <span className="field-label">
+                        已检测顶点属性（点击可在 3D 视口查看）
+                      </span>
+                      <div className="attr-chip-list">
+                        {info.vertexAttributes.map((attr) => (
+                          <button
+                            key={attr.name}
+                            type="button"
+                            className="attr-chip"
+                            title={`在 3D 视口查看 ${attr.name}（${attr.vectorType} · ${attr.dataType}${attr.normalized ? ' · normalized' : ''}，${attr.meshCount}/${attr.totalMeshes} 网格）`}
+                            onClick={() => inspectAttribute(attr.name)}
+                          >
+                            <Eye size={11} />
+                            <b>{attr.name}</b>
+                            <small>
+                              {attr.vectorType} · {attr.dataType}
+                            </small>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {info.parts.map((part) => (
                     <div className="property" key={part.uuid}>
-                      <b>{part.name}</b>
+                      <b title={part.name}>{part.name}</b>
                       <small>
                         {part.vertices.toLocaleString()} 顶点 ·{' '}
-                        {part.attributes || '无顶点属性'}
+                        {part.attributeDetails.length
+                          ? part.attributeDetails
+                              .map((a) => `${a.name}(${a.vectorType})`)
+                              .join(' · ')
+                          : '无顶点属性'}
                       </small>
                     </div>
                   ))}
@@ -344,14 +394,13 @@ export function Inspector({
           <>
             {!info ? (
               <p className="quiet panel-empty">
-                打开模型后可以检查骨架、动作片段与形态键。
-              </p>
-            ) : !hasRigData ? (
-              <p className="quiet panel-empty">
-                当前模型不包含动作片段、骨骼或形态键。
+                打开模型后可以检查形态键、动作片段与骨架。
               </p>
             ) : (
               <>
+                {info.morphGroups.length > 0 && info.clips.length === 0 && (
+                  <MorphControls info={info} stage={stage} pause={pause} />
+                )}
                 <section className="inspector-section">
                   <h3>
                     <Film size={14} />
@@ -380,6 +429,9 @@ export function Inspector({
                     <p className="quiet compact-quiet">文件中没有动作片段</p>
                   )}
                 </section>
+                {(info.morphGroups.length === 0 || info.clips.length > 0) && (
+                  <MorphControls info={info} stage={stage} pause={pause} />
+                )}
                 {info.bones.length > 0 && (
                   <>
                     <section className="inspector-section">
@@ -408,45 +460,6 @@ export function Inspector({
                       ))}
                     </details>
                   </>
-                )}
-                {info.morphs.length > 0 && (
-                  <section className="inspector-section morph-section">
-                    <h3>
-                      <Activity size={14} />
-                      形态键{' '}
-                      <span className="section-count">
-                        {info.morphs.length}
-                      </span>
-                    </h3>
-                    {info.morphs.map((morph) => {
-                      const value =
-                        stage?.morphValue(morph.uuid, morph.index) ??
-                        morph.value;
-                      return (
-                        <label className="morph-row" key={morph.id}>
-                          <span title={morph.name}>{morph.name}</span>
-                          <output>{value.toFixed(2)}</output>
-                          <input
-                            type="range"
-                            min={Math.min(0, value)}
-                            max={Math.max(1, value)}
-                            step="0.01"
-                            value={value}
-                            onChange={(event) => {
-                              pause();
-                              stage?.morph(
-                                morph.uuid,
-                                morph.index,
-                                +event.target.value,
-                              );
-                              refresh();
-                            }}
-                          />
-                          <small title={morph.mesh}>{morph.mesh}</small>
-                        </label>
-                      );
-                    })}
-                  </section>
                 )}
               </>
             )}

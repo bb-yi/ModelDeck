@@ -5,6 +5,12 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { inspectModel } from './inspect';
 import { matcap, type MatcapName } from './matcap';
 import type { Appearance } from './assets';
+import {
+  defaultAttributeConfig,
+  type AttributeConfig,
+} from './workspaceState';
+import { HoverHighlightManager } from './hoverHighlight';
+import { AttributeMaterialManager } from './attributeShader';
 
 export const backdrops = {
   studio: 'var(--studio)',
@@ -121,6 +127,12 @@ export class Stage {
   private caps = new Map<MatcapName, T.MeshMatcapMaterial>();
   private wireOn = false;
   private edges = new Map<T.Mesh, T.Mesh>();
+  private highlights = new HoverHighlightManager();
+  private attributeMaterials = new AttributeMaterialManager();
+  private appearanceMode: Appearance = 'material';
+  private attributeConfig: AttributeConfig = defaultAttributeConfig;
+  private hoveredObject = '';
+  private selectedObject = '';
   private skeleton?: T.SkeletonHelper;
   private mixer?: T.AnimationMixer;
   private action?: T.AnimationAction;
@@ -243,8 +255,12 @@ export class Stage {
   };
   clear() {
     this.running = false;
+    this.hoveredObject = '';
+    this.selectedObject = '';
     this.selection.visible = false;
     this.selection.setFromObject(this.emptySelection);
+    this.highlights.clear();
+    this.attributeMaterials.clear();
     for (const m of this.flats.values()) m.dispose();
     for (const m of this.randomColors.values()) m.dispose();
     this.flats.clear();
@@ -442,6 +458,7 @@ export class Stage {
     control.update();
   }
   showParts(hidden: ReadonlySet<string>, solo: string, selected: string) {
+    this.selectedObject = selected;
     this.model?.traverse((part) => {
       if (
         !(
@@ -451,7 +468,7 @@ export class Stage {
         )
       )
         return;
-      // Wire children follow their source mesh, including when its parent mesh is hidden.
+      // Wire & highlight children follow their source mesh, including when hidden.
       if (part instanceof T.Mesh && !this.originals.has(part)) return;
       const visible = solo ? part.uuid === solo : !hidden.has(part.uuid);
       if (visible) part.layers.enable(0);
@@ -463,9 +480,33 @@ export class Stage {
     });
     const object =
       selected && this.model?.getObjectByProperty('uuid', selected);
-    this.selection.visible = !!object && object.layers.isEnabled(0);
-    if (object) this.selection.setFromObject(object);
+    // Use surface highlight for meshes; keep BoxHelper only for non-Mesh objects (Points/Line).
+    const isNonMesh = Boolean(object && !(object instanceof T.Mesh));
+    this.selection.visible =
+      isNonMesh && Boolean(object && object.layers.isEnabled(0));
+    if (isNonMesh && object) this.selection.setFromObject(object);
+    this.highlights.sync(
+      this.originals.keys(),
+      this.hoveredObject,
+      this.selectedObject,
+    );
     this.draw();
+  }
+  setHoveredObject(uuid: string) {
+    if (this.hoveredObject === uuid) return;
+    this.hoveredObject = uuid;
+    this.highlights.sync(
+      this.originals.keys(),
+      this.hoveredObject,
+      this.selectedObject,
+    );
+    this.draw();
+  }
+  setAttributeConfig(config: AttributeConfig) {
+    this.attributeConfig = config;
+    if (this.appearanceMode === 'attribute') {
+      this.setAppearance('attribute');
+    }
   }
   setWireOpacity(value: number) {
     this.wire.opacity = value;
@@ -516,6 +557,12 @@ export class Stage {
         edge.matrix.identity();
         edge.matrixAutoUpdate = true;
         edge.morphTargetInfluences = mesh.morphTargetInfluences;
+        if (mesh instanceof T.SkinnedMesh && edge instanceof T.SkinnedMesh) {
+          edge.skeleton = mesh.skeleton;
+          edge.bindMode = mesh.bindMode;
+          edge.bindMatrix.copy(mesh.bindMatrix);
+          edge.bindMatrixInverse.copy(mesh.bindMatrixInverse);
+        }
         edge.renderOrder = 1;
         edge.frustumCulled = false;
         mesh.add(edge);
@@ -562,6 +609,30 @@ export class Stage {
       this.draw();
     }
   }
+  morphTargets(targets: readonly { uuid: string; index: number }[], weight: number) {
+    let changed = false;
+    for (const target of targets) {
+      const mesh = this.model?.getObjectByProperty('uuid', target.uuid);
+      if (mesh instanceof T.Mesh && mesh.morphTargetInfluences) {
+        mesh.morphTargetInfluences[target.index] = weight;
+        changed = true;
+      }
+    }
+    if (changed) this.draw();
+  }
+  resetAllMorphs() {
+    let changed = false;
+    for (const mesh of this.originals.keys()) {
+      if (!mesh.morphTargetInfluences) continue;
+      for (let i = 0; i < mesh.morphTargetInfluences.length; i++) {
+        if (mesh.morphTargetInfluences[i] !== 0) {
+          mesh.morphTargetInfluences[i] = 0;
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.draw();
+  }
   morphValue(uuid: string, index: number) {
     const mesh = this.model?.getObjectByProperty('uuid', uuid);
     return mesh instanceof T.Mesh
@@ -569,6 +640,7 @@ export class Stage {
       : undefined;
   }
   setAppearance(mode: Appearance) {
+    this.appearanceMode = mode;
     let override: T.Material = this.material;
     if (mode === 'pearl' || mode === 'metal' || mode === 'clay') {
       let cap = this.caps.get(mode);
@@ -622,6 +694,12 @@ export class Stage {
           this.randomColors.set(mesh, m);
         }
         mesh.material = m;
+      } else if (mode === 'attribute') {
+        mesh.material = this.attributeMaterials.getMaterial(
+          mesh,
+          this.attributeConfig,
+          this.bounds,
+        );
       } else mesh.material = mode === 'material' ? original : override;
     }
     this.draw();
@@ -638,6 +716,8 @@ export class Stage {
     ++this.environmentRequest;
     this.hdr?.dispose();
     this.clear();
+    this.highlights.dispose();
+    this.attributeMaterials.dispose();
     this.selection.dispose();
     this.observer.disconnect();
     this.controls.dispose();

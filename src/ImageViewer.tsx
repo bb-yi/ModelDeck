@@ -8,6 +8,7 @@ import {
   type UvBounds,
 } from "./imageTransform";
 import {
+  formatObjectLabels,
   formatTextureLabel,
   shouldShowUvLayerSelect,
   type ImageView,
@@ -303,6 +304,13 @@ export function ImageViewer({
   );
   const channel = layers.includes(layer) ? layer : (layers[0] ?? "");
   const selectedPart = info.parts.find((part) => part.uuid === mesh);
+  const objectLabels = useMemo(
+    () => formatObjectLabels(info.parts.map((part) => part.name), 22),
+    [info],
+  );
+  const selectedPartLabel = selectedPart
+    ? (objectLabels[info.parts.indexOf(selectedPart)] ?? selectedPart.name)
+    : "";
   const textures = useMemo(
     () =>
       info.textures
@@ -436,9 +444,10 @@ export function ImageViewer({
             <span
               className="scope-chip"
               title={`当前物体：${selectedPart.name}（点击 × 查看全部物体）`}
+              data-full-name={selectedPart.name}
             >
               <Box size={12} />
-              <span>{selectedPart.name}</span>
+              <span>{selectedPartLabel}</span>
               <button
                 type="button"
                 aria-label="查看全部物体"
@@ -454,12 +463,13 @@ export function ImageViewer({
               className="object-select"
               aria-label="UV 物体"
               value={mesh}
+              title={selectedPart?.name ?? "全部物体"}
               onChange={(e) => selectObject(e.target.value)}
             >
               <option value="">全部物体</option>
-              {info.parts.map((part) => (
-                <option value={part.uuid} key={part.uuid}>
-                  {part.name}
+              {info.parts.map((part, partIndex) => (
+                <option value={part.uuid} key={part.uuid} title={part.name}>
+                  {objectLabels[partIndex] ?? part.name}
                 </option>
               ))}
             </select>
