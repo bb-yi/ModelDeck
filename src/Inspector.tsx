@@ -3,7 +3,7 @@ import {
   Activity,
   Box,
   Camera,
-  ChevronDown,
+  Film,
   Palette,
   Sun,
   X,
@@ -14,17 +14,23 @@ import { SurfacePicker } from './SurfacePicker';
 import { LightControls, type Lighting } from './LightControls';
 import type { ImageView } from './ImageViewer';
 import type { Backdrop, CameraView, Stage } from './stage';
+import {
+  formatTextureLabel,
+  hasContextualShadingControls,
+} from './workspaceState';
 
 export type InspectorTab = 'display' | 'summary' | 'rig';
 
 export function Inspector({
   info,
+  modelName,
   stage,
   tab,
   setTab,
   close,
   mode,
   setMode,
+  wire,
   opacity,
   setOpacity,
   lighting,
@@ -38,21 +44,21 @@ export function Inspector({
   view,
   setView,
   multi,
-
   clip,
   setClip,
-  time,
   bones,
   setBones,
   pause,
 }: {
   info: ModelInfo | null;
+  modelName?: string;
   stage: Stage | null;
   tab: InspectorTab;
   setTab: (tab: InspectorTab) => void;
   close: () => void;
   mode: Appearance;
   setMode: (mode: Appearance) => void;
+  wire: boolean;
   opacity: number;
   setOpacity: (value: number) => void;
   lighting: Lighting;
@@ -66,25 +72,26 @@ export function Inspector({
   view: CameraView;
   setView: (view: CameraView) => void;
   multi: boolean;
-
   clip: number;
   setClip: (index: number) => void;
-  time: number;
   bones: boolean;
   setBones: (value: boolean) => void;
   pause: () => void;
 }) {
   const [, refresh] = useReducer((value) => value + 1, 0);
+  const showShadingOptions = hasContextualShadingControls(mode, wire);
+  const hasRigData = Boolean(
+    info && (info.clips.length || info.bones.length || info.morphs.length),
+  );
+
   return (
-    <aside className="inspector card">
-      <header className="card-heading inspector-heading">
-        <div>
-          <h2>模型检查</h2>
-          <small>{info ? '属性与视口控制' : '打开模型以查看属性'}</small>
-        </div>
+    <aside className="inspector" aria-label="模型检查面板">
+      <header className="pane-heading inspector-heading">
+        <h2>模型检查</h2>
         <button
           className="icon-button"
           aria-label="关闭检查面板"
+          title="收起检查面板"
           onClick={close}
         >
           <X size={15} />
@@ -108,30 +115,30 @@ export function Inspector({
       <div className="inspect-body">
         {tab === 'display' && (
           <>
-            <section className="inspector-section">
-              <h3>
-                <Palette size={14} />
-                视口着色
-              </h3>
-              <SurfacePicker
-                mode={mode}
-                choose={setMode}
-                count={info?.materials.length ?? 0}
-              />
-              <label className="range-row">
-                <span>线框不透明度</span>
-                <output>{Math.round(opacity * 100)}%</output>
-                <input
-                  aria-label="线框不透明度"
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.01"
-                  value={opacity}
-                  onChange={(e) => setOpacity(+e.target.value)}
-                />
-              </label>
-            </section>
+            {showShadingOptions && (
+              <section className="inspector-section">
+                <h3>
+                  <Palette size={14} />
+                  着色参数
+                </h3>
+                <SurfacePicker mode={mode} choose={setMode} />
+                {wire && (
+                  <label className="range-row">
+                    <span>线框不透明度</span>
+                    <output>{Math.round(opacity * 100)}%</output>
+                    <input
+                      aria-label="线框不透明度"
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.01"
+                      value={opacity}
+                      onChange={(e) => setOpacity(+e.target.value)}
+                    />
+                  </label>
+                )}
+              </section>
+            )}
             <section className="inspector-section">
               <h3>
                 <Sun size={14} />
@@ -155,6 +162,15 @@ export function Inspector({
                               ? '中灰'
                               : '深灰'
                       }
+                      title={
+                        color === 'studio'
+                          ? '工作室背景'
+                          : color === 'light'
+                            ? '浅灰背景'
+                            : color === 'mid'
+                              ? '中灰背景'
+                              : '深灰背景'
+                      }
                       aria-pressed={back === color}
                       onClick={() => setBack(color)}
                     >
@@ -167,6 +183,7 @@ export function Inspector({
                 <span>环境光强度</span>
                 <output>{Math.round(strength * 100)}%</output>
                 <input
+                  aria-label="环境光强度"
                   type="range"
                   min="0"
                   max="1.5"
@@ -181,7 +198,7 @@ export function Inspector({
                 error={environmentError}
               />
             </section>
-            <section className="inspector-section">
+            <section className="inspector-section inspector-section-last">
               <h3>
                 <Camera size={14} />
                 相机视图
@@ -215,11 +232,11 @@ export function Inspector({
               <>
                 <section className="inspector-section model-overview">
                   <div className="model-icon">
-                    <Box size={19} />
+                    <Box size={18} />
                   </div>
                   <div>
-                    <b title={info.parts[0]?.name}>
-                      {info.parts[0]?.name || '当前模型'}
+                    <b title={modelName || info.parts[0]?.name}>
+                      {modelName || info.parts[0]?.name || '当前模型'}
                     </b>
                     <small>
                       {info.meshes.toLocaleString()} 个网格 ·{' '}
@@ -287,25 +304,32 @@ export function Inspector({
                     </div>
                   ))}
                 </details>
-                <details className="data-group">
+                <details className="data-group" open={info.textures.length > 0}>
                   <summary>
                     纹理 <span>{info.textures.length}</span>
                   </summary>
-                  {info.textures.map((texture, index) => (
-                    <div className="property" key={index}>
-                      <button
-                        className="texture-link"
-                        onClick={() =>
-                          openImage('texture', texture.texture.uuid)
-                        }
-                      >
-                        {texture.name}
-                      </button>
-                      <small>
-                        {texture.width} × {texture.height}
-                      </small>
-                    </div>
-                  ))}
+                  {info.textures.map((texture, index) => {
+                    const label = formatTextureLabel(texture.name);
+                    const fullTitle = `${texture.name}${texture.uses.length ? `\n${texture.uses.join(' / ')}` : ''}`;
+                    return (
+                      <div className="property" key={index}>
+                        <button
+                          className="texture-link"
+                          title={fullTitle}
+                          data-full-name={texture.name}
+                          onClick={() =>
+                            openImage('texture', texture.texture.uuid)
+                          }
+                        >
+                          {label}
+                        </button>
+                        <small title={fullTitle}>
+                          {texture.width} × {texture.height}
+                          {texture.uses[0] ? ` · ${texture.uses[0]}` : ''}
+                        </small>
+                      </div>
+                    );
+                  })}
                 </details>
               </>
             ) : (
@@ -318,87 +342,83 @@ export function Inspector({
 
         {tab === 'rig' && (
           <>
-            {info ? (
+            {!info ? (
+              <p className="quiet panel-empty">
+                打开模型后可以检查骨架、动作片段与形态键。
+              </p>
+            ) : !hasRigData ? (
+              <p className="quiet panel-empty">
+                当前模型不包含动作片段、骨骼或形态键。
+              </p>
+            ) : (
               <>
                 <section className="inspector-section">
                   <h3>
-                    <Activity size={14} />
+                    <Film size={14} />
                     动作片段{' '}
                     <span className="section-count">{info.clips.length}</span>
                   </h3>
                   {info.clips.length ? (
-                    <>
-                      <div className="select-wrap">
-                        <select
-                          aria-label="动作片段"
-                          value={clip}
-                          onChange={(event) => setClip(+event.target.value)}
+                    <div className="clip-list" role="listbox" aria-label="动作片段列表">
+                      {info.clips.map((item, index) => (
+                        <button
+                          key={index}
+                          className={
+                            'clip-row ' + (clip === index ? 'selected' : '')
+                          }
+                          aria-pressed={clip === index}
+                          onClick={() => setClip(index)}
                         >
-                          {info.clips.map((item, index) => (
-                            <option key={index} value={index}>
-                              {item.name || '动作 ' + (index + 1)}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronDown size={14} />
-                      </div>
-                      <div className="animation-times">
-                        <span>{info.clips[clip]?.name}</span>
-                        <output>
-                          {time.toFixed(2)} <i>/</i>{' '}
-                          {(info.clips[clip]?.duration ?? 0).toFixed(2)} s
-                        </output>
-                      </div>
-                      <input
-                        className="wide-range"
-                        aria-label="动作时间"
-                        type="range"
-                        min="0"
-                        max={info.clips[clip]?.duration || 1}
-                        step="0.001"
-                        value={time}
-                        onChange={(event) => {
-                          pause();
-                          stage?.seek(+event.target.value);
-                        }}
-                      />
-                    </>
-                  ) : (
-                    <p className="quiet">文件中没有动作片段</p>
-                  )}
-                  <label className="switch-row">
-                    <span>
-                      <Activity size={14} />
-                      显示骨架 <small>{info.bones.length}</small>
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={bones}
-                      disabled={!info.bones.length}
-                      onChange={(event) => setBones(event.target.checked)}
-                    />
-                    <i />
-                  </label>
-                </section>
-                <details className="data-group">
-                  <summary>
-                    骨骼层级 <span>{info.bones.length}</span>
-                  </summary>
-                  {info.bones.map((bone, index) => (
-                    <div className="property bone-property" key={index}>
-                      <b>{bone.name}</b>
-                      {bone.parent && <small>父级 · {bone.parent}</small>}
+                          <span title={item.name}>
+                            {item.name || '动作 ' + (index + 1)}
+                          </span>
+                          <small>{item.duration.toFixed(2)} s</small>
+                        </button>
+                      ))}
                     </div>
-                  ))}
-                </details>
-                <section className="inspector-section morph-section">
-                  <h3>
-                    <Activity size={14} />
-                    形态键{' '}
-                    <span className="section-count">{info.morphs.length}</span>
-                  </h3>
-                  {info.morphs.length ? (
-                    info.morphs.map((morph) => {
+                  ) : (
+                    <p className="quiet compact-quiet">文件中没有动作片段</p>
+                  )}
+                </section>
+                {info.bones.length > 0 && (
+                  <>
+                    <section className="inspector-section">
+                      <label className="switch-row">
+                        <span>
+                          <Activity size={14} />
+                          显示骨架 <small>{info.bones.length}</small>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={bones}
+                          onChange={(event) => setBones(event.target.checked)}
+                        />
+                        <i />
+                      </label>
+                    </section>
+                    <details className="data-group">
+                      <summary>
+                        骨骼层级 <span>{info.bones.length}</span>
+                      </summary>
+                      {info.bones.map((bone, index) => (
+                        <div className="property bone-property" key={index}>
+                          <b>{bone.name}</b>
+                          {bone.parent && <small>父级 · {bone.parent}</small>}
+                        </div>
+                      ))}
+                    </details>
+                  </>
+                )}
+                {info.morphs.length > 0 && (
+                  <section className="inspector-section morph-section">
+                    <h3>
+                      <Activity size={14} />
+                      形态键{' '}
+                      <span className="section-count">
+                        {info.morphs.length}
+                      </span>
+                    </h3>
+                    {info.morphs.map((morph) => {
                       const value =
                         stage?.morphValue(morph.uuid, morph.index) ??
                         morph.value;
@@ -425,16 +445,10 @@ export function Inspector({
                           <small title={morph.mesh}>{morph.mesh}</small>
                         </label>
                       );
-                    })
-                  ) : (
-                    <p className="quiet">文件中没有形态键</p>
-                  )}
-                </section>
+                    })}
+                  </section>
+                )}
               </>
-            ) : (
-              <p className="quiet panel-empty">
-                打开模型后可以检查骨架、动作片段与形态键。
-              </p>
             )}
           </>
         )}

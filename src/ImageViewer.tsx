@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Minus, Plus, Scan, X } from "lucide-react";
+import { Box, Columns2, Maximize2, Minus, Plus, Scan, X } from "lucide-react";
 import type { ModelInfo } from "./inspect";
 import {
   imageCanvasTransform,
@@ -7,8 +7,13 @@ import {
   type ImageCamera,
   type UvBounds,
 } from "./imageTransform";
+import {
+  formatTextureLabel,
+  shouldShowUvLayerSelect,
+  type ImageView,
+} from "./workspaceState";
 
-export type ImageView = "both" | "uv" | "texture";
+export type { ImageView };
 type Part = ModelInfo["parts"][number];
 type PreviewImage =
   | HTMLImageElement
@@ -253,26 +258,40 @@ function ImageCanvas({
 
 export function ImageViewer({
   info,
-  initial,
+  view,
+  setView,
   selected: mesh,
-  initialTexture,
+  requestedTexture,
+  requestId,
   topOrigin,
+  maximized,
+  toggleMaximize,
+  sidebarOpen,
   close,
   selectObject,
 }: {
   info: ModelInfo;
-  initial: ImageView;
+  view: ImageView;
+  setView: (view: ImageView) => void;
   selected: string;
-  initialTexture?: string;
+  requestedTexture?: string;
+  requestId: number;
   topOrigin: boolean;
+  maximized: boolean;
+  toggleMaximize: () => void;
+  sidebarOpen: boolean;
   close: () => void;
   selectObject: (uuid: string) => void;
 }) {
-  const [view, setView] = useState(initial);
   const [layer, setLayer] = useState("uv");
-  const [texture, setTexture] = useState({ mesh, uuid: initialTexture ?? "" });
+  const [texture, setTexture] = useState({
+    mesh,
+    uuid: requestedTexture ?? "",
+  });
   const [camera, setCamera] = useState(fitCamera);
-  const dialog = useRef<HTMLElement>(null);
+  const lastRequest = useRef(requestId);
+  const lastMesh = useRef(mesh);
+
   const parts = useMemo(
     () =>
       info.parts.filter((p) => p.uvLayers.length && (!mesh || p.uuid === mesh)),
@@ -288,13 +307,18 @@ export function ImageViewer({
     () =>
       info.textures
         .filter(
-          (item) => !selectedPart || selectedPart.textureIds.includes(item.texture.uuid),
+          (item) =>
+            !selectedPart ||
+            selectedPart.textureIds.includes(item.texture.uuid),
         )
-        .sort((first, second) => texturePriority(second) - texturePriority(first)),
+        .sort(
+          (first, second) => texturePriority(second) - texturePriority(first),
+        ),
     [info, selectedPart],
   );
   const tex =
-    (texture.mesh === mesh && textures.find((item) => item.texture.uuid === texture.uuid)) ||
+    (texture.mesh === mesh &&
+      textures.find((item) => item.texture.uuid === texture.uuid)) ||
     textures[0];
   const source = tex?.texture.image;
   const image =
@@ -314,27 +338,61 @@ export function ImageViewer({
       zoom: Math.min(16, Math.max(0.25, current.zoom * factor)),
     }));
   const pan = (x: number, y: number) =>
-    setCamera((current) => ({ ...current, x: current.x + x, y: current.y + y }));
+    setCamera((current) => ({
+      ...current,
+      x: current.x + x,
+      y: current.y + y,
+    }));
+
   useLayoutEffect(() => {
-    setCamera(fitCamera);
-    setTexture((current) => current.mesh === mesh ? current : { mesh, uuid: "" });
-  }, [mesh]);
-  useLayoutEffect(() => dialog.current?.focus(), []);
+    const requestChanged = requestId !== lastRequest.current;
+    const meshChanged = mesh !== lastMesh.current;
+    if (requestChanged) {
+      lastRequest.current = requestId;
+      lastMesh.current = mesh;
+      setCamera(fitCamera);
+      if (requestedTexture) {
+        setTexture({ mesh, uuid: requestedTexture });
+      } else if (meshChanged) {
+        setTexture({ mesh, uuid: "" });
+      }
+      return;
+    }
+    if (meshChanged) {
+      lastMesh.current = mesh;
+      setCamera(fitCamera);
+      setTexture({ mesh, uuid: "" });
+    }
+  }, [mesh, requestId, requestedTexture]);
+
+  const showObjectSelect = !sidebarOpen && info.parts.length > 0;
+  const showScopeChip = sidebarOpen && Boolean(selectedPart);
+  const showUvSelect = view !== "texture" && shouldShowUvLayerSelect(layers);
+  const showUvBadge =
+    view !== "texture" && layers.length === 1 && Boolean(channel);
+  const showTextureSelect = view !== "uv" && textures.length > 0;
+  const showOptionsBar =
+    showObjectSelect ||
+    showScopeChip ||
+    showUvSelect ||
+    showUvBadge ||
+    showTextureSelect;
+
+  const textureTooltip = tex
+    ? `${tex.name}${tex.uses.length ? `\n${tex.uses.join(" / ")}` : ""}`
+    : undefined;
 
   return (
     <section
-      ref={dialog}
-      className="image-viewer card"
-      role="dialog"
+      className={"image-viewer " + (maximized ? "maximized" : "split")}
       aria-label="UV 与贴图查看器"
       tabIndex={-1}
     >
-      <header>
+      <header className="image-header">
         <div className="image-title">
           <b>UV 与贴图</b>
-          <small>{mesh ? selectedPart?.name : "全部物体"}</small>
         </div>
-        <div className="segments">
+        <div className="segments image-mode-segments">
           {(["both", "uv", "texture"] as const).map((item) => (
             <button
               key={item}
@@ -352,18 +410,48 @@ export function ImageViewer({
             </button>
           ))}
         </div>
-        <button
-          className="icon-button"
-          aria-label="关闭图像查看器"
-          onClick={close}
-        >
-          <X size={17} />
-        </button>
+        <div className="image-header-actions">
+          <button
+            className="icon-button"
+            aria-label={maximized ? "恢复 3D 分屏" : "最大化为纯 2D 视图"}
+            title={maximized ? "恢复 3D + UV 分屏" : "最大化为纯 2D 视图"}
+            aria-pressed={maximized}
+            onClick={toggleMaximize}
+          >
+            {maximized ? <Columns2 size={15} /> : <Maximize2 size={15} />}
+          </button>
+          <button
+            className="icon-button"
+            aria-label="关闭图像查看器"
+            title="关闭 UV / 贴图 (Esc)"
+            onClick={close}
+          >
+            <X size={16} />
+          </button>
+        </div>
       </header>
-      <div className="image-options">
-        {view !== "texture" && (
-          <>
+      {showOptionsBar && (
+        <div className="image-options">
+          {showScopeChip && selectedPart && (
+            <span
+              className="scope-chip"
+              title={`当前物体：${selectedPart.name}（点击 × 查看全部物体）`}
+            >
+              <Box size={12} />
+              <span>{selectedPart.name}</span>
+              <button
+                type="button"
+                aria-label="查看全部物体"
+                title="返回全部物体"
+                onClick={() => selectObject("")}
+              >
+                <X size={11} />
+              </button>
+            </span>
+          )}
+          {showObjectSelect && (
             <select
+              className="object-select"
               aria-label="UV 物体"
               value={mesh}
               onChange={(e) => selectObject(e.target.value)}
@@ -375,37 +463,50 @@ export function ImageViewer({
                 </option>
               ))}
             </select>
-            {channel && (
-              <select
-                aria-label="UV 层"
-                value={channel}
-                onChange={(e) => {
-                  setLayer(e.target.value);
-                  reset();
-                }}
-              >
-                {layers.map((item) => (
-                  <option key={item}>{item}</option>
-                ))}
-              </select>
-            )}
-          </>
-        )}
-        {view !== "uv" && (
-          <select
-            aria-label="模型贴图"
-            value={tex?.texture.uuid ?? ""}
-            onChange={(e) => setTexture({ mesh, uuid: e.target.value })}
-            disabled={!textures.length}
-          >
-            {textures.map((item) => (
-              <option key={item.texture.uuid} value={item.texture.uuid}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
+          )}
+          {showUvSelect && (
+            <select
+              className="uv-layer-select"
+              aria-label="UV 层"
+              value={channel}
+              onChange={(e) => {
+                setLayer(e.target.value);
+                reset();
+              }}
+            >
+              {layers.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+          )}
+          {showUvBadge && (
+            <span className="uv-layer-badge" title={`当前 UV 通道：${channel}`}>
+              {channel}
+            </span>
+          )}
+          {showTextureSelect && (
+            <select
+              className="texture-select"
+              aria-label="模型贴图"
+              title={textureTooltip}
+              value={tex?.texture.uuid ?? ""}
+              onChange={(e) => setTexture({ mesh, uuid: e.target.value })}
+            >
+              {textures.map((item) => (
+                <option
+                  key={item.texture.uuid}
+                  value={item.texture.uuid}
+                  title={`${item.name}${item.uses.length ? ` · ${item.uses.join(" / ")}` : ""}`}
+                >
+                  {formatTextureLabel(item.name)}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
       <ImageCanvas
         parts={parts}
         layer={channel}
@@ -416,22 +517,39 @@ export function ImageViewer({
         zoomBy={scale}
         panBy={pan}
       />
-      <footer>
-        <small title={view !== "uv" ? tex?.uses.join(" / ") : undefined}>
+      <footer className="image-footer">
+        <small className="image-meta" title={textureTooltip}>
           {view !== "uv" && image
             ? `${image.width} × ${image.height}`
             : "拖动平移 · 滚轮缩放"}
         </small>
-        <button aria-label="缩小图像" onClick={() => scale(1 / 1.25)}>
-          <Minus size={14} />
-        </button>
-        <output>{Math.round(camera.zoom * 100)}%</output>
-        <button aria-label="放大图像" onClick={() => scale(1.25)}>
-          <Plus size={14} />
-        </button>
-        <button aria-label="图像适应窗口" onClick={reset}>
-          <Scan size={15} />
-        </button>
+        <div className="image-zoom-controls">
+          <button
+            className="icon-button"
+            aria-label="缩小图像"
+            title="缩小"
+            onClick={() => scale(1 / 1.25)}
+          >
+            <Minus size={14} />
+          </button>
+          <output>{Math.round(camera.zoom * 100)}%</output>
+          <button
+            className="icon-button"
+            aria-label="放大图像"
+            title="放大"
+            onClick={() => scale(1.25)}
+          >
+            <Plus size={14} />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="图像适应窗口"
+            title="适应画布"
+            onClick={reset}
+          >
+            <Scan size={14} />
+          </button>
+        </div>
       </footer>
     </section>
   );
