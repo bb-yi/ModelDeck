@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
-} from 'react';
+} from "react";
 import {
   Box,
   Boxes,
@@ -40,30 +40,30 @@ import {
   Image as ImageIcon,
   Focus,
   Grid2X2,
-} from 'lucide-react';
-import { Inspector, type InspectorTab } from './Inspector';
-import { AxisGizmo } from './AxisGizmo';
-import { NavigationTool } from './NavigationTool';
-import { ImageViewer, type ImageView } from './ImageViewer';
-import { type Lighting } from './LightControls';
-import type { ModelInfo } from './inspect';
-import { surfaceNames } from './matcap';
-import { browse, fileType, sortedModels } from './library';
-import { loadAsset, type Appearance, type Library } from './assets';
+} from "lucide-react";
+import { Inspector, type InspectorTab } from "./Inspector";
+import { AxisGizmo } from "./AxisGizmo";
+import { NavigationTool } from "./NavigationTool";
+import { ImageViewer, type ImageView } from "./ImageViewer";
+import { type Lighting } from "./LightControls";
+import type { ModelInfo } from "./inspect";
+import { surfaceNames } from "./matcap";
+import { browse, fileType, sortedModels } from "./library";
+import { loadAsset, type Appearance, type Library } from "./assets";
 import {
   Stage,
   disposeModel,
   backdrops,
   type Backdrop,
   type CameraView,
-} from './stage';
-import { Tip, Tips } from './ui';
+} from "./stage";
+import { Tip, Tips } from "./ui";
 type Message = (e: MessageEvent) => void;
 interface Bridge {
   postMessage(m: string): void;
   postMessageWithAdditionalObjects(m: string, objects: File[]): void;
-  addEventListener(k: 'message', fn: Message): void;
-  removeEventListener(k: 'message', fn: Message): void;
+  addEventListener(k: "message", fn: Message): void;
+  removeEventListener(k: "message", fn: Message): void;
 }
 const bridge = (window as Window & { chrome?: { webview?: Bridge } }).chrome
   ?.webview;
@@ -78,8 +78,8 @@ function pref<T extends string>(
 }
 function sizeText(bytes: number) {
   return bytes < 1048576
-    ? (bytes / 1024).toFixed(0) + ' KB'
-    : (bytes / 1048576).toFixed(1) + ' MB';
+    ? (bytes / 1024).toFixed(0) + " KB"
+    : (bytes / 1048576).toFixed(1) + " MB";
 }
 function IconButton({
   label,
@@ -100,7 +100,7 @@ function IconButton({
         aria-label={label}
         disabled={disabled}
         aria-pressed={active}
-        className={'icon-button ' + (active ? 'active' : '')}
+        className={"icon-button " + (active ? "active" : "")}
         onClick={onClick}
       >
         {children}
@@ -114,28 +114,28 @@ export default function App() {
     [inspecting, setInspecting] = useState(() => window.innerWidth >= 880),
     [multi, setMulti] = useState(false),
     [maximized, setMaximized] = useState(false);
-  const [view, setView] = useState<CameraView>('perspective'),
+  const [view, setView] = useState<CameraView>("perspective"),
     [zoom, setZoom] = useState(100),
-    [tab, setTab] = useState<InspectorTab>('display'),
+    [tab, setTab] = useState<InspectorTab>("display"),
     [clip, setClip] = useState(0),
     [playing, setPlaying] = useState(false),
     [time, setTime] = useState(0),
     [bones, setBones] = useState(false),
     [strength, setStrength] = useState(0.65),
     [objects, setObjects] = useState(false),
-    [activeObject, selectObject] = useState(''),
-    [solo, setSolo] = useState(''),
+    [activeObject, selectObject] = useState(""),
+    [solo, setSolo] = useState(""),
     [image, setImage] = useState<{ view: ImageView; texture?: string } | null>(
       null,
     ),
     [lighting, setLighting] = useState<Lighting>({
-      environment: 'room',
+      environment: "room",
       azimuth: 27,
       elevation: 37,
     }),
-    [environmentError, setEnvironmentError] = useState(''),
+    [environmentError, setEnvironmentError] = useState(""),
     [opacity, setOpacity] = useState(() => {
-      const saved = localStorage.getItem('wire-opacity');
+      const saved = localStorage.getItem("wire-opacity");
       return saved !== null && Number.isFinite(+saved)
         ? Math.max(0, Math.min(1, +saved))
         : 0.62;
@@ -144,60 +144,60 @@ export default function App() {
 
   const [wire, setWire] = useState(
     () =>
-      localStorage.getItem('overlay-wire') === 'on' ||
-      localStorage.getItem('mode') === 'wire',
+      localStorage.getItem("overlay-wire") === "on" ||
+      localStorage.getItem("mode") === "wire",
   );
   const [theme, setTheme] = useState(() =>
-    pref('theme', ['system', 'light', 'dark'] as const, 'system'),
+    pref("theme", ["system", "light", "dark"] as const, "system"),
   );
   useLayoutEffect(() => {
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
       document.documentElement.dataset.theme =
-        theme === 'system' ? (media.matches ? 'dark' : 'light') : theme;
-      bridge?.postMessage('chrome:' + document.documentElement.dataset.theme);
+        theme === "system" ? (media.matches ? "dark" : "light") : theme;
+      bridge?.postMessage("chrome:" + document.documentElement.dataset.theme);
     };
-    localStorage.setItem('theme', theme);
+    localStorage.setItem("theme", theme);
     apply();
-    media.addEventListener('change', apply);
-    return () => media.removeEventListener('change', apply);
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
   }, [theme]);
   useEffect(() => {
     stage.current?.setWire(wire);
-    localStorage.setItem('overlay-wire', wire ? 'on' : 'off');
+    localStorage.setItem("overlay-wire", wire ? "on" : "off");
   }, [wire]);
   useEffect(() => {
     stage.current?.setView(view, multi);
   }, [multi, view]);
-  const [association, setAssociation] = useState({ text: '', busy: false });
+  const [association, setAssociation] = useState({ text: "", busy: false });
   const [lib, setLib] = useState<Library | null>(null),
-    [selected, select] = useState(''),
-    [query, setQuery] = useState('');
+    [selected, select] = useState(""),
+    [query, setQuery] = useState("");
   const [mode, setMode] = useState<Appearance>(() =>
-    pref('mode', Object.keys(surfaceNames) as Appearance[], 'material'),
+    pref("mode", Object.keys(surfaceNames) as Appearance[], "material"),
   );
   const [back, setBack] = useState<Backdrop>(() =>
-    pref('background', Object.keys(backdrops) as Backdrop[], 'studio'),
+    pref("background", Object.keys(backdrops) as Backdrop[], "studio"),
   );
   const [grid, setGrid] = useState(
-    () => localStorage.getItem('grid') !== 'off',
+    () => localStorage.getItem("grid") !== "off",
   );
-  const [phase, setPhase] = useState(''),
-    [error, setError] = useState(''),
+  const [phase, setPhase] = useState(""),
+    [error, setError] = useState(""),
     [missing, setMissing] = useState<string[]>([]),
     [detail, setDetail] = useState(false);
   const [stats, setStats] = useState<ModelInfo | null>(null);
   const [collapsed, setCollapsed] = useState(() => innerWidth <= 680),
     [dragging, setDragging] = useState(false),
     [fade, setFade] = useState({ top: false, bottom: false });
-  const [gpuError, setGpuError] = useState('');
+  const [gpuError, setGpuError] = useState("");
   useEffect(() => {
-    const compact = matchMedia('(max-width: 680px)');
+    const compact = matchMedia("(max-width: 680px)");
     const compactLayout = () => {
       if (compact.matches) setCollapsed(true);
     };
-    compact.addEventListener('change', compactLayout);
-    return () => compact.removeEventListener('change', compactLayout);
+    compact.addEventListener("change", compactLayout);
+    return () => compact.removeEventListener("change", compactLayout);
   }, []);
   const list = useRef<HTMLDivElement>(null),
     search = useRef<HTMLInputElement>(null),
@@ -239,36 +239,36 @@ export default function App() {
     if (innerWidth <= 680) setInspecting(false);
     requestAnimationFrame(() => search.current?.focus());
   }, []);
-  const open = useCallback((kind: 'file' | 'folder') => {
+  const open = useCallback((kind: "file" | "folder") => {
     if (bridge) bridge.postMessage(kind);
-    else setError('请从 ModelDeck.exe 打开本地文件');
+    else setError("请从 ModelDeck.exe 打开本地文件");
   }, []);
   useEffect(() => {
     const receive: Message = ({ data }) => {
-      if (data.kind === 'window') {
+      if (data.kind === "window") {
         setMaximized(data.maximized);
         return;
       }
-      if (data.kind === 'associations') {
+      if (data.kind === "associations") {
         setAssociation({ text: data.text, busy: data.busy });
         return;
       }
-      if (data.kind === 'library') {
+      if (data.kind === "library") {
         const library: Library = data;
         setLib(library);
         setSettings(false);
         select(
           library.selected ??
             sortedModels(library.files.map((f) => f.name))[0] ??
-            '',
+            "",
         );
-        setQuery('');
-        setError('');
-      } else if (data.kind === 'error') setError(data.message);
+        setQuery("");
+        setError("");
+      } else if (data.kind === "error") setError(data.message);
     };
-    bridge?.addEventListener('message', receive);
-    bridge?.postMessage('ready');
-    return () => bridge?.removeEventListener('message', receive);
+    bridge?.addEventListener("message", receive);
+    bridge?.postMessage("ready");
+    return () => bridge?.removeEventListener("message", receive);
   }, []);
   useLayoutEffect(() => {
     try {
@@ -276,7 +276,7 @@ export default function App() {
       stage.current.onTime = setTime;
       stage.current.onZoom = setZoom;
     } catch (e) {
-      setGpuError('三维视口初始化失败 · ' + String(e));
+      setGpuError("三维视口初始化失败 · " + String(e));
     }
     return () => {
       stage.current?.dispose();
@@ -285,32 +285,32 @@ export default function App() {
   }, []);
   useEffect(() => {
     stage.current?.setAppearance(mode);
-    localStorage.setItem('mode', mode);
+    localStorage.setItem("mode", mode);
   }, [mode]);
   useEffect(() => {
     stage.current?.setGrid(grid);
-    localStorage.setItem('grid', grid ? 'on' : 'off');
+    localStorage.setItem("grid", grid ? "on" : "off");
   }, [grid]);
   useEffect(() => {
     stage.current?.setBackdrop(back);
-    localStorage.setItem('background', back);
+    localStorage.setItem("background", back);
   }, [back]);
   useEffect(() => {
     const scene = stage.current,
       request = new AbortController();
-    setError('');
+    setError("");
     setTime(0);
     setPlaying(false);
     setClip(0);
     setBones(false);
     setHidden([]);
-    selectObject('');
-    setSolo('');
+    selectObject("");
+    setSolo("");
     setImage(null);
     setStats(null);
     setMissing([]);
     setDetail(false);
-    setPhase('');
+    setPhase("");
     scene?.clear();
     if (!scene || !lib || !file) return;
     loadAsset(lib, file, request.signal, (m) => {
@@ -325,62 +325,62 @@ export default function App() {
           scene.show(object, appearance.current.mode, appearance.current.grid),
         );
         setMissing(missing);
-        setPhase('');
+        setPhase("");
       })
       .catch((e) => {
         if (!request.signal.aborted) {
           setError(e.message || String(e));
-          setPhase('');
+          setPhase("");
         }
       });
     return () => request.abort();
   }, [lib, file]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key.toLowerCase() === 'o') {
+      if (e.ctrlKey && e.key.toLowerCase() === "o") {
         e.preventDefault();
-        open('file');
+        open("file");
         return;
       }
-      if (e.ctrlKey && e.key.toLowerCase() === 'k') {
+      if (e.ctrlKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         focusSearch();
         return;
       }
-      if (e.key === 'Escape' && settings) {
+      if (e.key === "Escape" && settings) {
         setSettings(false);
         return;
       }
       if (e.target instanceof HTMLSelectElement || settings) return;
       if (e.target instanceof HTMLInputElement) {
-        if (e.key === 'Escape') {
-          setQuery('');
+        if (e.key === "Escape") {
+          setQuery("");
           search.current?.blur();
         }
         return;
       }
       if (e.ctrlKey || e.altKey || e.metaKey) return;
       if (
-        e.key === 'Tab' &&
+        e.key === "Tab" &&
         !e.shiftKey &&
         (e.target === document.body || host.current?.contains(e.target as Node))
       ) {
         e.preventDefault();
         togglePanel();
       }
-      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
         if ((e.target as Element)?.closest('[role="separator"],[role="group"]'))
           return;
         e.preventDefault();
-        flip(e.key === 'ArrowRight' ? 1 : -1);
+        flip(e.key === "ArrowRight" ? 1 : -1);
       }
-      if (e.key.toLowerCase() === 'f') {
+      if (e.key.toLowerCase() === "f") {
         e.preventDefault();
         stage.current?.focus();
       }
     };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
   }, [flip, open, togglePanel, settings, focusSearch]);
   const checkFade = useCallback(() => {
     const el = list.current;
@@ -401,7 +401,7 @@ export default function App() {
   useEffect(() => {
     list.current
       ?.querySelector('[aria-current="true"]')
-      ?.scrollIntoView({ block: 'nearest' });
+      ?.scrollIntoView({ block: "nearest" });
   }, [selected, query]);
   const folderName =
     lib?.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? lib?.folder;
@@ -428,7 +428,7 @@ export default function App() {
   };
   const toggleObject = (uuid: string) => {
     const visible = solo ? solo === uuid : !hidden.includes(uuid);
-    setSolo('');
+    setSolo("");
     setHidden((h) =>
       visible ? [...new Set([...h, uuid])] : h.filter((x) => x !== uuid),
     );
@@ -438,30 +438,33 @@ export default function App() {
   }, [stats, hidden, solo, activeObject]);
   useEffect(() => {
     stage.current?.setWireOpacity(opacity);
-    localStorage.setItem('wire-opacity', String(opacity));
+    localStorage.setItem("wire-opacity", String(opacity));
   }, [opacity]);
   useEffect(() => {
     stage.current?.setLightDirection(lighting.azimuth, lighting.elevation);
   }, [lighting.azimuth, lighting.elevation]);
   useEffect(() => {
     let active = true;
-    setEnvironmentError('');
+    setEnvironmentError("");
     stage.current?.setEnvironment(lighting.environment).catch((e) => {
-      if (active) setEnvironmentError('HDR 加载失败 · ' + e.message);
+      if (active) setEnvironmentError("HDR 加载失败 · " + e.message);
     });
     return () => {
       active = false;
     };
   }, [lighting.environment]);
   const openImage = (view: ImageView, texture?: string) => {
-    if (stats) setImage({ view, texture });
+    if (stats) {
+      setImage({ view: "both", texture });
+      if (innerWidth <= 680) setInspecting(false);
+    }
   };
   const [panelSize, setPanelSize] = useState(
-    () => Number(localStorage.getItem('sidebar-width')) || 0,
+    () => Number(localStorage.getItem("sidebar-width")) || 0,
   );
   const previousPanels = useRef({ left: true, right: innerWidth >= 880 });
   const appStyle = {
-    '--preferred-side': panelSize
+    "--preferred-side": panelSize
       ? `clamp(155px, ${panelSize}px, 30vw)`
       : undefined,
   } as CSSProperties;
@@ -473,16 +476,19 @@ export default function App() {
       <main
         style={appStyle}
         className={
-          'app ' +
-          (collapsed ? 'left-closed ' : '') +
-          (inspecting ? '' : 'right-closed ') +
-          (multi ? 'multi ' : '')
+          "app " +
+          (collapsed ? "left-closed " : "") +
+          (inspecting ? "" : "right-closed ") +
+          (multi ? "multi " : "")
         }
         onDragOver={(e) => {
-          if (e.dataTransfer.types.includes('Files')) {
+          if (e.dataTransfer.types.includes("Files")) {
             e.preventDefault();
             setDragging(true);
           }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && image) setImage(null);
         }}
         onDragLeave={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node))
@@ -492,7 +498,7 @@ export default function App() {
           e.preventDefault();
           setDragging(false);
           const f = e.dataTransfer.files[0];
-          if (f && bridge) bridge.postMessageWithAdditionalObjects('drop', [f]);
+          if (f && bridge) bridge.postMessageWithAdditionalObjects("drop", [f]);
         }}
       >
         <div
@@ -503,7 +509,7 @@ export default function App() {
         />
         {multi && file && (
           <div className="view-quads">
-            {['透视', '正视', '右视', '顶视'].map((v) => (
+            {["透视", "正视", "右视", "顶视"].map((v) => (
               <div key={v}>
                 <span>{v}</span>
               </div>
@@ -520,31 +526,31 @@ export default function App() {
           <i className="rule" />
           <div className="breadcrumb">
             <div>
-              <span>{folderName ?? '模型'}</span>
+              <span>{folderName ?? "模型"}</span>
               <em>/</em>
-              <strong title={selected}>{selected || '工作区'}</strong>
+              <strong title={selected}>{selected || "工作区"}</strong>
             </div>
             {file && <small>{sizeText(file.size)}</small>}
           </div>
           <div className="bar-center">
             <div className="segments surfaces">
               <button
-                aria-pressed={mode === 'material'}
-                onClick={() => setMode('material')}
+                aria-pressed={mode === "material"}
+                onClick={() => setMode("material")}
               >
                 材质
               </button>
               <button
-                aria-pressed={mode === 'solid'}
-                onClick={() => setMode('solid')}
+                aria-pressed={mode === "solid"}
+                onClick={() => setMode("solid")}
               >
                 实体
               </button>
               <button
-                aria-pressed={['clay', 'metal', 'pearl'].includes(mode)}
+                aria-pressed={["clay", "metal", "pearl"].includes(mode)}
                 onClick={() => {
-                  if (!['clay', 'metal', 'pearl'].includes(mode))
-                    setMode('clay');
+                  if (!["clay", "metal", "pearl"].includes(mode))
+                    setMode("clay");
                 }}
               >
                 MatCap
@@ -558,11 +564,11 @@ export default function App() {
               </button>
             </div>
             <div className="segments inspect-images">
-              <button disabled={!stats} onClick={() => openImage('uv')}>
+              <button disabled={!stats} onClick={() => openImage("uv")}>
                 <Grid2X2 size={14} />
                 UV
               </button>
-              <button disabled={!stats} onClick={() => openImage('texture')}>
+              <button disabled={!stats} onClick={() => openImage("texture")}>
                 <ImageIcon size={14} />
                 贴图
               </button>
@@ -600,7 +606,7 @@ export default function App() {
             <button
               className="primary"
               aria-label="打开文件"
-              onClick={() => open('file')}
+              onClick={() => open("file")}
             >
               <Plus size={15} />
               <span>打开文件</span>
@@ -608,7 +614,7 @@ export default function App() {
             <button
               className="open-folder"
               aria-label="打开文件夹"
-              onClick={() => open('folder')}
+              onClick={() => open("folder")}
             >
               <FolderOpen size={15} />
               <span>文件夹</span>
@@ -617,19 +623,19 @@ export default function App() {
           <div className="window-actions">
             <button
               aria-label="最小化"
-              onClick={() => bridge?.postMessage('window:minimize')}
+              onClick={() => bridge?.postMessage("window:minimize")}
             >
               <Minus size={14} />
             </button>
             <button
-              aria-label={maximized ? '还原窗口' : '最大化'}
-              onClick={() => bridge?.postMessage('window:maximize')}
+              aria-label={maximized ? "还原窗口" : "最大化"}
+              onClick={() => bridge?.postMessage("window:maximize")}
             >
               {maximized ? <Copy size={13} /> : <Square size={13} />}
             </button>
             <button
               aria-label="关闭窗口"
-              onClick={() => bridge?.postMessage('window:close')}
+              onClick={() => bridge?.postMessage("window:close")}
             >
               <X size={16} />
             </button>
@@ -657,22 +663,23 @@ export default function App() {
                   <div
                     key={p.uuid}
                     className={
-                      'object-row ' +
-                      (activeObject === p.uuid ? 'selected' : '')
+                      "object-row " +
+                      (activeObject === p.uuid ? "selected" : "")
                     }
                   >
                     <button
                       title={p.name}
                       aria-pressed={activeObject === p.uuid}
-                      onClick={() =>
-                        selectObject(activeObject === p.uuid ? '' : p.uuid)
-                      }
+                      onClick={() => {
+                        const next = activeObject === p.uuid ? "" : p.uuid;
+                        selectObject(next);
+                      }}
                     >
                       <Box size={14} />
                       <span>{p.name}</span>
                     </button>
                     <button
-                      aria-label={'显示或隐藏 ' + p.name}
+                      aria-label={"显示或隐藏 " + p.name}
                       aria-pressed={
                         solo ? solo === p.uuid : !hidden.includes(p.uuid)
                       }
@@ -685,10 +692,10 @@ export default function App() {
                       )}
                     </button>
                     <button
-                      aria-label={'独显 ' + p.name}
+                      aria-label={"独显 " + p.name}
                       aria-pressed={solo === p.uuid}
                       onClick={() => {
-                        setSolo(solo === p.uuid ? '' : p.uuid);
+                        setSolo(solo === p.uuid ? "" : p.uuid);
                         selectObject(p.uuid);
                       }}
                     >
@@ -712,7 +719,7 @@ export default function App() {
                     onChange={(e) => setQuery(e.target.value)}
                   />
                   {query ? (
-                    <button aria-label="清空搜索" onClick={() => setQuery('')}>
+                    <button aria-label="清空搜索" onClick={() => setQuery("")}>
                       <X size={12} />
                     </button>
                   ) : (
@@ -722,15 +729,15 @@ export default function App() {
                 <div className="library-section">
                   <div className="list-heading">
                     <Layers3 size={14} />
-                    <b title={lib?.folder}>{folderName || '模型目录'}</b>
+                    <b title={lib?.folder}>{folderName || "模型目录"}</b>
                     <small>{files.length}</small>
                   </div>
                   <div
                     ref={list}
                     className={
-                      'file-list ' +
-                      (fade.top ? 'more-above ' : '') +
-                      (fade.bottom ? 'more-below' : '')
+                      "file-list " +
+                      (fade.top ? "more-above " : "") +
+                      (fade.bottom ? "more-below" : "")
                     }
                     onScroll={checkFade}
                   >
@@ -738,7 +745,7 @@ export default function App() {
                       <div key={n}>
                         <div
                           className={
-                            'file-line ' + (n === selected ? 'selected' : '')
+                            "file-line " + (n === selected ? "selected" : "")
                           }
                         >
                           <button
@@ -754,7 +761,7 @@ export default function App() {
                           >
                             <Box size={15} />
                             <span className="file-name">
-                              <bdi>{n.slice(0, n.lastIndexOf('.'))}</bdi>
+                              <bdi>{n.slice(0, n.lastIndexOf("."))}</bdi>
                             </span>
                             <small>{fileType(n).toUpperCase()}</small>
                           </button>
@@ -764,10 +771,10 @@ export default function App() {
                     {!visible.length && (
                       <p className="quiet">
                         {query
-                          ? '没有匹配的文件'
+                          ? "没有匹配的文件"
                           : lib
-                            ? '此目录没有支持的模型'
-                            : '尚未打开目录'}
+                            ? "此目录没有支持的模型"
+                            : "尚未打开目录"}
                       </p>
                     )}
                   </div>
@@ -792,7 +799,7 @@ export default function App() {
               aria-label="调整文件栏宽度"
               onPointerDown={resizeSidebar}
               onKeyDown={(event) => {
-                if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+                if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
                 event.preventDefault();
                 event.stopPropagation();
                 const width = event.currentTarget.parentElement!.offsetWidth;
@@ -800,11 +807,11 @@ export default function App() {
                   155,
                   Math.min(
                     Math.round(innerWidth * 0.3),
-                    width + (event.key === 'ArrowRight' ? 12 : -12),
+                    width + (event.key === "ArrowRight" ? 12 : -12),
                   ),
                 );
                 setPanelSize(next);
-                localStorage.setItem('sidebar-width', String(next));
+                localStorage.setItem("sidebar-width", String(next));
               }}
               onPointerMove={(e) => {
                 if (e.currentTarget.hasPointerCapture(e.pointerId)) {
@@ -820,7 +827,7 @@ export default function App() {
                 }
               }}
               onPointerUp={() =>
-                localStorage.setItem('sidebar-width', String(panelSize))
+                localStorage.setItem("sidebar-width", String(panelSize))
               }
             />
           </aside>
@@ -923,9 +930,9 @@ export default function App() {
                   <div className="empty-mark">
                     <Boxes size={35} strokeWidth={1.3} />
                   </div>
-                  <h2>{lib ? '此目录没有模型' : '打开一个模型'}</h2>
+                  <h2>{lib ? "此目录没有模型" : "打开一个模型"}</h2>
                   <p>将模型或文件夹拖到此处</p>
-                  <button className="empty-open" onClick={() => open('file')}>
+                  <button className="empty-open" onClick={() => open("file")}>
                     选择文件
                     <ChevronRight size={14} />
                   </button>
@@ -942,8 +949,8 @@ export default function App() {
               <span className="geometry">
                 {stats
                   ? stats.points
-                    ? stats.points.toLocaleString() + ' 点'
-                    : stats.triangles.toLocaleString() + ' 三角面'
+                    ? stats.points.toLocaleString() + " 点"
+                    : stats.triangles.toLocaleString() + " 三角面"
                   : phase}
               </span>
               {!!missing.length && (
@@ -969,7 +976,7 @@ export default function App() {
                 <SkipBack size={15} />
               </IconButton>
               <IconButton
-                label={playing ? '暂停' : '播放'}
+                label={playing ? "暂停" : "播放"}
                 disabled={!duration}
                 onClick={play}
               >
@@ -1010,8 +1017,8 @@ export default function App() {
               <i className="rule" />
               <IconButton
                 label="骨骼与动画"
-                active={inspecting && tab === 'rig'}
-                onClick={() => showInspector('rig')}
+                active={inspecting && tab === "rig"}
+                onClick={() => showInspector("rig")}
               >
                 <Video size={16} />
               </IconButton>
@@ -1063,10 +1070,10 @@ export default function App() {
                 disabled={association.busy}
                 onClick={() => {
                   setAssociation({
-                    text: '正在检查模型关联…',
+                    text: "正在检查模型关联…",
                     busy: true,
                   });
-                  bridge?.postMessage('defaultModels');
+                  bridge?.postMessage("defaultModels");
                 }}
               >
                 设为默认查看器
@@ -1086,6 +1093,7 @@ export default function App() {
             selected={activeObject}
             initialTexture={image.texture}
             close={() => setImage(null)}
+            selectObject={selectObject}
           />
         )}
         {dragging && (
