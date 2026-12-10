@@ -1,5 +1,6 @@
 import { AlertCircle } from "lucide-react";
 import type { ModelInfo } from "./inspect";
+import { resolveUvLayer, uvAttributeModes } from "./workspaceState";
 import type {
   AttributeConfig,
   AttributeMode,
@@ -7,7 +8,6 @@ import type {
   CustomChannel,
   NormalSpace,
   PositionSpace,
-  UvDisplayMode,
   VectorChannel,
 } from "./workspaceState";
 
@@ -55,11 +55,6 @@ const positionSpaces: { value: PositionSpace; label: string }[] = [
   { value: "local", label: "本地" },
 ];
 
-const uvModes: { value: UvDisplayMode; label: string }[] = [
-  { value: "rg", label: "RG 坐标" },
-  { value: "checker", label: "棋盘格密度" },
-];
-
 export function AttributeControls({
   info,
   config,
@@ -69,9 +64,7 @@ export function AttributeControls({
   config: AttributeConfig;
   onChange: (next: AttributeConfig) => void;
 }) {
-  const uvLayers = info
-    ? Array.from(new Set(info.parts.flatMap((part) => part.uvLayers))).sort()
-    : [];
+  const uvLayers = info?.uvLayers ?? [];
   const hasTangent = Boolean(
     info?.vertexAttributes.some((attr) => attr.name === "tangent"),
   );
@@ -80,9 +73,7 @@ export function AttributeControls({
         (attr) => attr.name !== "position" && attr.name !== "normal",
       )
     : [];
-  const effectiveUvLayer = uvLayers.includes(config.uvLayer)
-    ? config.uvLayer
-    : (uvLayers[0] ?? "uv");
+  const effectiveUvLayer = resolveUvLayer(uvLayers, config.uvLayer) || "uv";
   const effectiveCustom = customCandidates.some(
     (attr) => attr.name === config.customAttribute,
   )
@@ -253,7 +244,7 @@ export function AttributeControls({
               role="group"
               aria-label="UV 3D 预览方式"
             >
-              {uvModes.map((item) => (
+              {uvAttributeModes.map((item) => (
                 <button
                   key={item.value}
                   aria-pressed={config.uvMode === item.value}

@@ -12,8 +12,8 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3537.50" GeneratePathProperty="true" />
-    <Content Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt" Link="wwwroot/licenses/webview2-license.txt" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="$(PkgMicrosoft_Web_WebView2)/NOTICE.txt" Link="wwwroot/licenses/webview2-notice.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt" Link="licenses/webview2-license.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(PkgMicrosoft_Web_WebView2)/NOTICE.txt" Link="licenses/webview2-notice.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../dist/**/*" Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="UseWinFormsWebView" BeforeTargets="ResolveAssemblyReferences">

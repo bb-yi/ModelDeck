@@ -8,6 +8,7 @@ import {
   getShadingGroup,
   hasContextualShadingControls,
   openImageWorkspace,
+  resolveImageTexture,
   resolveObjectSelection,
   selectShadingGroup,
   setWorkspaceLayout,
@@ -15,6 +16,8 @@ import {
   shouldShowUvLayerSelect,
   textureBasename,
   toggleSplitMaximize,
+  uvAttributeModes,
+  uvCheckerTextureId,
   type ImagePanelState,
 } from "../src/workspaceState.ts";
 
@@ -120,6 +123,24 @@ test("deduplicated shading group and contextual parameter visibility stay consis
   assert.equal(selectShadingGroup("material", "matcap"), "clay");
   assert.equal(selectShadingGroup("random", "solid"), "random");
   assert.equal(selectShadingGroup("material", "solid"), "solid");
+});
+
+test("UV checker has its own shading group and the UV attribute shows coordinates only", () => {
+  assert.equal(getShadingGroup("uv-checker"), "uv-checker");
+  assert.equal(selectShadingGroup("attribute", "uv-checker"), "uv-checker");
+  assert.equal(selectShadingGroup("uv-checker", "attribute"), "attribute");
+  assert.equal(hasContextualShadingControls("uv-checker", false), true);
+  assert.deepEqual(uvAttributeModes.map(({ value }) => value), ["rg", "u", "v"]);
+});
+
+test("image workspace defaults to the checker and preserves an explicit texture selection", () => {
+  const textures = ["body", "face"].map((uuid) => ({ texture: { uuid } }));
+  assert.equal(resolveImageTexture(textures, true), uvCheckerTextureId);
+  assert.equal(resolveImageTexture([], false), uvCheckerTextureId);
+  assert.equal(resolveImageTexture(textures, false), textures[0]);
+  assert.equal(resolveImageTexture(textures, true, "face"), textures[1]);
+  assert.equal(resolveImageTexture(textures, false, uvCheckerTextureId), uvCheckerTextureId);
+  assert.equal(resolveImageTexture(textures, true, "missing"), uvCheckerTextureId);
 });
 
 test("object selection toggles between single object and all objects", () => {

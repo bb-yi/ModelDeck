@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import { Inspector, type InspectorTab } from "./Inspector";
 import { ImageViewer, type ImageView } from "./ImageViewer";
+import { defaultUvChecker, type UvCheckerConfig } from "./uvChecker";
+import { defaultWireOpacity, readWireColor, saveWireColor } from "./wireSettings";
 import { TopBar } from "./TopBar";
 import { Sidebar } from "./Sidebar";
 import { AnimationBar, ViewportOverlayHud } from "./ViewportHud";
@@ -40,6 +42,7 @@ import {
   defaultAttributeConfig,
   defaultSplitRatio,
   openImageWorkspace,
+  resolveUvLayer,
   setWorkspaceLayout,
   toggleSplitMaximize,
   type AttributeConfig,
@@ -105,10 +108,12 @@ export default function App() {
       const saved = localStorage.getItem("wire-opacity");
       return saved !== null && Number.isFinite(+saved)
         ? Math.max(0, Math.min(1, +saved))
-        : 0.62;
+        : defaultWireOpacity;
     }),
     [hidden, setHidden] = useState<string[]>([]);
 
+  const [wireColor, setWireColor] = useState(() => readWireColor(localStorage));
+  const [checker, setChecker] = useState<UvCheckerConfig>(defaultUvChecker);
   const [wire, setWire] = useState(
     () =>
       localStorage.getItem("overlay-wire") === "on" ||
@@ -154,6 +159,14 @@ export default function App() {
     [missing, setMissing] = useState<string[]>([]),
     [detail, setDetail] = useState(false);
   const [stats, setStats] = useState<ModelInfo | null>(null);
+  const uvLayers = stats?.uvLayers ?? [];
+  const checkerLayer = resolveUvLayer(uvLayers, checker.layer);
+  const effectiveChecker = checkerLayer === checker.layer ? checker : { ...checker, layer: checkerLayer };
+  const missingUv = mode === "uv-checker" && stats
+    ? (checkerLayer
+      ? stats.meshes - (stats.vertexAttributes.find(({ name }) => name === checkerLayer)?.meshCount ?? 0)
+      : stats.parts.length)
+    : 0;
   const [collapsed, setCollapsed] = useState(() => innerWidth <= 680),
     [dragging, setDragging] = useState(false),
     [fade, setFade] = useState({ top: false, bottom: false });
@@ -188,6 +201,7 @@ export default function App() {
     [lib, selected],
   );
   const index = files.indexOf(selected);
+  const topOrigin = Boolean(file && ["fbx", "glb", "gltf"].includes(fileType(file.name)));
   const flip = useCallback(
     (delta: number) => {
       const next = browse(visible, selected, delta);
@@ -260,6 +274,9 @@ export default function App() {
     stage.current?.setAttributeConfig(attributeConfig);
   }, [attributeConfig]);
   useEffect(() => {
+    stage.current?.setUvCheckerConfig(checker);
+  }, [checker]);
+  useEffect(() => {
     stage.current?.setHoveredObject(hoveredObject);
   }, [hoveredObject]);
   useEffect(() => {
@@ -287,6 +304,7 @@ export default function App() {
       uvLayer: "uv",
       customAttribute: "",
     }));
+    setChecker((current) => ({ ...current, layer: "uv" }));
     setImagePanel(initialImagePanel);
     setStats(null);
     setMissing([]);
@@ -303,7 +321,7 @@ export default function App() {
           return;
         }
         setStats(
-          scene.show(object, appearance.current.mode, appearance.current.grid),
+          scene.show(object, appearance.current.mode, appearance.current.grid, topOrigin),
         );
         setMissing(missing);
         setPhase("");
@@ -315,7 +333,7 @@ export default function App() {
         }
       });
     return () => request.abort();
-  }, [lib, file]);
+  }, [lib, file, topOrigin]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.key.toLowerCase() === "o") {
@@ -406,9 +424,10 @@ export default function App() {
   };
   const changeMode = useCallback((nextMode: Appearance) => {
     setMode(nextMode);
-    if (nextMode === "attribute") {
+    if (nextMode === "attribute" || nextMode === "uv-checker") {
       setTab("display");
-      if (innerWidth >= 880) setInspecting(true);
+      if (nextMode === "uv-checker" || innerWidth >= 880) setInspecting(true);
+      if (nextMode === "uv-checker" && innerWidth <= 680) setCollapsed(true);
     }
   }, []);
   const inspectAttribute = useCallback((attributeName: string) => {
@@ -441,6 +460,10 @@ export default function App() {
     stage.current?.setWireOpacity(opacity);
     localStorage.setItem("wire-opacity", String(opacity));
   }, [opacity]);
+  useEffect(() => {
+    stage.current?.setWireColor(wireColor);
+    saveWireColor(localStorage, wireColor);
+  }, [wireColor]);
   useEffect(() => {
     stage.current?.setLightDirection(lighting.azimuth, lighting.elevation);
   }, [lighting.azimuth, lighting.elevation]);
@@ -658,6 +681,12 @@ export default function App() {
                     toggleGrid={() => setGrid(!grid)}
                   />
                 )}
+                {missingUv > 0 && (
+                  <div className="viewport-uv-warning" role="status">
+                    <AlertTriangle size={13} />
+                    <span>{checkerLayer ? `${missingUv} 个网格缺少 ${checkerLayer}` : "模型缺少 UV 坐标"}</span>
+                  </div>
+                )}
                 {(!file || phase || error || gpuError) && (
                   <div className="overlay-center">
                     <div className="center-card">
@@ -769,7 +798,12 @@ export default function App() {
                 selected={activeObject}
                 requestedTexture={imagePanel.texture}
                 requestId={imagePanel.requestId}
-                topOrigin={["fbx", "glb", "gltf"].includes(fileType(file.name))}
+                topOrigin={topOrigin}
+                checker={effectiveChecker}
+                preferChecker={mode === "uv-checker"}
+                setCheckerLayer={(layer) => setChecker((current) => ({ ...current, layer }))}
+                wireColor={wireColor}
+                setWireColor={setWireColor}
                 maximized={is2dMaximized}
                 toggleMaximize={() =>
                   setImagePanel((current) => toggleSplitMaximize(current))
@@ -850,7 +884,13 @@ export default function App() {
               attributeConfig={attributeConfig}
               setAttributeConfig={setAttributeConfig}
               inspectAttribute={inspectAttribute}
+              uvChecker={effectiveChecker}
+              setUvChecker={setChecker}
+              uvLayers={uvLayers}
+              missingUv={missingUv}
               wire={wire}
+              wireColor={wireColor}
+              setWireColor={setWireColor}
               opacity={opacity}
               setOpacity={setOpacity}
               lighting={lighting}

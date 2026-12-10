@@ -110,6 +110,13 @@ export function TopBar({
             MatCap
           </button>
           <button
+            aria-pressed={shadingGroup === "uv-checker"}
+            title="检查 UV 朝向、拉伸和纹素密度"
+            onClick={() => setMode(selectShadingGroup(mode, "uv-checker"))}
+          >
+            UV 检查
+          </button>
+          <button
             aria-pressed={shadingGroup === "attribute"}
             title="在 3D 视口可视化顶点色、法线、位置、UV 等顶点属性"
             onClick={() => setMode(selectShadingGroup(mode, "attribute"))}

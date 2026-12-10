@@ -7,10 +7,14 @@ import { matcap, type MatcapName } from './matcap';
 import type { Appearance } from './assets';
 import {
   defaultAttributeConfig,
+  resolveUvLayer,
   type AttributeConfig,
 } from './workspaceState';
 import { HoverHighlightManager } from './hoverHighlight';
 import { AttributeMaterialManager } from './attributeShader';
+import { defaultUvChecker, type UvCheckerConfig } from './uvChecker';
+import { UvCheckerMaterial } from './uvCheckerMaterial';
+import { defaultWireColor, defaultWireOpacity } from './wireSettings';
 
 export const backdrops = {
   studio: 'var(--studio)',
@@ -116,13 +120,14 @@ export class Stage {
     side: T.DoubleSide,
   });
   private wire = new T.MeshBasicMaterial({
-    color: 0x79a9d9,
+    color: defaultWireColor,
     wireframe: true,
     transparent: true,
-    opacity: 0.62,
+    opacity: defaultWireOpacity,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -1,
+    toneMapped: false,
   });
   private caps = new Map<MatcapName, T.MeshMatcapMaterial>();
   private wireOn = false;
@@ -131,6 +136,10 @@ export class Stage {
   private attributeMaterials = new AttributeMaterialManager();
   private appearanceMode: Appearance = 'material';
   private attributeConfig: AttributeConfig = defaultAttributeConfig;
+  private uvCheckerConfig = defaultUvChecker;
+  private uvCheckerMaterial?: UvCheckerMaterial;
+  private uvCheckerLayers: string[] = [];
+  private uvTopOrigin = false;
   private hoveredObject = '';
   private selectedObject = '';
   private skeleton?: T.SkeletonHelper;
@@ -261,6 +270,7 @@ export class Stage {
     this.selection.setFromObject(this.emptySelection);
     this.highlights.clear();
     this.attributeMaterials.clear();
+    this.uvCheckerLayers = [];
     for (const m of this.flats.values()) m.dispose();
     for (const m of this.randomColors.values()) m.dispose();
     this.flats.clear();
@@ -286,8 +296,9 @@ export class Stage {
     this.grid.visible = false;
     this.draw();
   }
-  show(object: T.Object3D, appearance: Appearance, grid: boolean) {
+  show(object: T.Object3D, appearance: Appearance, grid: boolean, uvTopOrigin: boolean) {
     this.clear();
+    this.uvTopOrigin = uvTopOrigin;
     object.updateMatrixWorld(true);
     this.bounds.setFromObject(object, true);
     if (this.bounds.isEmpty() || !Number.isFinite(this.bounds.max.length())) {
@@ -300,6 +311,7 @@ export class Stage {
     object.traverse((n) => {
       if (n instanceof T.Mesh) this.originals.set(n, n.material);
     });
+    this.uvCheckerLayers = info.uvLayers;
     if (info.clips.length) {
       this.mixer = new T.AnimationMixer(object);
       this.selectClip(0);
@@ -512,6 +524,14 @@ export class Stage {
     this.wire.opacity = value;
     this.draw();
   }
+  setWireColor(value: string) {
+    this.wire.color.set(value);
+    this.draw();
+  }
+  setUvCheckerConfig(config: UvCheckerConfig) {
+    this.uvCheckerConfig = config;
+    if (this.appearanceMode === 'uv-checker') this.setAppearance('uv-checker');
+  }
   setLightDirection(azimuth: number, elevation: number) {
     const a = T.MathUtils.degToRad(azimuth),
       e = T.MathUtils.degToRad(elevation);
@@ -641,6 +661,20 @@ export class Stage {
   }
   setAppearance(mode: Appearance) {
     this.appearanceMode = mode;
+    if (mode === 'uv-checker' && this.originals.size) {
+      const checker = this.uvCheckerMaterial ??= new UvCheckerMaterial(
+        this.renderer.capabilities.getMaxAnisotropy(),
+      );
+      const layer = resolveUvLayer(this.uvCheckerLayers, this.uvCheckerConfig.layer);
+      const material = layer
+        ? checker.select(this.uvCheckerConfig, layer, this.uvTopOrigin)
+        : checker.missing;
+      for (const mesh of this.originals.keys()) {
+        mesh.material = layer && mesh.geometry.hasAttribute(layer) ? material : checker.missing;
+      }
+      this.draw();
+      return;
+    }
     let override: T.Material = this.material;
     if (mode === 'pearl' || mode === 'metal' || mode === 'clay') {
       let cap = this.caps.get(mode);
@@ -718,6 +752,7 @@ export class Stage {
     this.clear();
     this.highlights.dispose();
     this.attributeMaterials.dispose();
+    this.uvCheckerMaterial?.dispose();
     this.selection.dispose();
     this.observer.disconnect();
     this.controls.dispose();

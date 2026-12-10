@@ -182,6 +182,7 @@ export function inspectModel(root: T.Object3D, size: T.Vector3) {
     vertices,
     dimensions: size.toArray(),
     parts,
+    uvLayers: [...new Set(parts.flatMap((part) => part.uvLayers))].sort(),
     morphs,
     morphGroups,
     vertexAttributes,

@@ -2,6 +2,13 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box, Columns2, Maximize2, Minus, Plus, Scan, X } from "lucide-react";
 import type { ModelInfo } from "./inspect";
 import {
+  drawUvCheckerTile,
+  uvCheckerCanvas,
+  type UvCheckerConfig,
+  type UvCheckerScale,
+} from "./uvChecker";
+import { WireColorControls } from "./WireColorControls";
+import {
   imageCanvasTransform,
   unitUvBounds,
   type ImageCamera,
@@ -10,7 +17,10 @@ import {
 import {
   formatObjectLabels,
   formatTextureLabel,
+  resolveImageTexture,
+  resolveUvLayer,
   shouldShowUvLayerSelect,
+  uvCheckerTextureId,
   type ImageView,
 } from "./workspaceState";
 
@@ -24,13 +34,15 @@ type PreviewImage =
 type UvRaster = { canvas: HTMLCanvasElement; bounds: UvBounds };
 const fitCamera: ImageCamera = { x: 0, y: 0, zoom: 1 };
 const rasterSize = 1024;
-const uvColor = "#92d0ff";
+const checkerLabel = "内置 UV 检查格子图";
 
 function ImageCanvas({
   parts,
   layer,
   image,
+  checkerScale,
   view,
+  wireColor,
   topOrigin,
   camera,
   zoomBy,
@@ -39,7 +51,9 @@ function ImageCanvas({
   parts: Part[];
   layer: string;
   image: PreviewImage | null;
+  checkerScale?: UvCheckerScale;
   view: ImageView;
+  wireColor: string;
   topOrigin: boolean;
   camera: ImageCamera;
   zoomBy: (factor: number) => void;
@@ -47,6 +61,7 @@ function ImageCanvas({
 }) {
   const output = useRef<HTMLCanvasElement>(null);
   const uv = useRef<UvRaster | null>(null);
+  const lineMask = useRef<CanvasRenderingContext2D | null>(null);
   const redraw = useRef<(() => void) | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const showUv = view !== "texture";
@@ -79,7 +94,6 @@ function ImageCanvas({
     raster.width = rasterSize;
     raster.height = rasterSize;
     const ctx = raster.getContext("2d")!;
-    ctx.strokeStyle = uvColor;
     ctx.lineWidth = 1.5;
     const bounds = { ...unitUvBounds };
     let boundsReady = false;
@@ -183,6 +197,12 @@ function ImageCanvas({
     const el = output.current;
     if (!el) return;
     const ctx = el.getContext("2d")!;
+    if (showUv && !lineMask.current) {
+      const tinted = document.createElement("canvas");
+      tinted.width = tinted.height = rasterSize;
+      lineMask.current = tinted.getContext("2d");
+    }
+    const tint = lineMask.current;
     const render = () => {
       const width = el.clientWidth;
       const height = el.clientHeight;
@@ -206,20 +226,31 @@ function ImageCanvas({
       );
       if (image && view !== "uv") {
         ctx.imageSmoothingEnabled = tile.width <= image.width;
-        ctx.drawImage(image, tile.left, tile.top, tile.width, tile.height);
+        if (checkerScale && image instanceof HTMLCanvasElement) {
+          drawUvCheckerTile(ctx, image, tile, checkerScale, topOrigin, area);
+        } else {
+          ctx.drawImage(image, tile.left, tile.top, tile.width, tile.height);
+        }
       }
       if (showUv && layer) {
-        ctx.strokeStyle = "#b7c4d4";
+        ctx.strokeStyle = "#78818d";
         ctx.lineWidth = 1;
         ctx.strokeRect(tile.left, tile.top, tile.width, tile.height);
       }
-      if (raster) {
+      if (raster && tint) {
+        // Color the cached alpha mask without rescanning the geometry.
+        tint.clearRect(0, 0, rasterSize, rasterSize);
+        tint.drawImage(raster.canvas, 0, 0);
+        tint.globalCompositeOperation = "source-in";
+        tint.fillStyle = wireColor;
+        tint.fillRect(0, 0, rasterSize, rasterSize);
+        tint.globalCompositeOperation = "source-over";
         // The cached linework increases downward with V. Reflect it for bottom-origin UVs.
         ctx.save();
         ctx.imageSmoothingEnabled = true;
         ctx.translate(area.left, area.top + (topOrigin ? 0 : area.height));
         ctx.scale(1, topOrigin ? 1 : -1);
-        ctx.drawImage(raster.canvas, 0, 0, area.width, area.height);
+        ctx.drawImage(tint.canvas, 0, 0, area.width, area.height);
         ctx.restore();
       }
     };
@@ -228,7 +259,7 @@ function ImageCanvas({
     observer.observe(el);
     render();
     return () => observer.disconnect();
-  }, [image, view, showUv, topOrigin, camera, parts, layer]);
+  }, [image, checkerScale, view, wireColor, showUv, topOrigin, camera, parts, layer]);
 
   let missing = "";
   if (showUv && !layer) missing = "所选物体没有 UV 坐标";
@@ -265,6 +296,11 @@ export function ImageViewer({
   requestedTexture,
   requestId,
   topOrigin,
+  checker,
+  preferChecker,
+  setCheckerLayer,
+  wireColor,
+  setWireColor,
   maximized,
   toggleMaximize,
   sidebarOpen,
@@ -278,6 +314,11 @@ export function ImageViewer({
   requestedTexture?: string;
   requestId: number;
   topOrigin: boolean;
+  checker: UvCheckerConfig;
+  preferChecker: boolean;
+  setCheckerLayer: (layer: string) => void;
+  wireColor: string;
+  setWireColor: (color: string) => void;
   maximized: boolean;
   toggleMaximize: () => void;
   sidebarOpen: boolean;
@@ -298,12 +339,10 @@ export function ImageViewer({
       info.parts.filter((p) => p.uvLayers.length && (!mesh || p.uuid === mesh)),
     [info, mesh],
   );
-  const layers = useMemo(
-    () => Array.from(new Set(parts.flatMap((p) => p.uvLayers))).sort(),
-    [parts],
-  );
-  const channel = layers.includes(layer) ? layer : (layers[0] ?? "");
   const selectedPart = info.parts.find((part) => part.uuid === mesh);
+  const layers = selectedPart?.uvLayers ?? info.uvLayers;
+  const channel = preferChecker ? checker.layer : resolveUvLayer(layers, layer);
+  const hasChannel = layers.includes(channel);
   const objectLabels = useMemo(
     () => formatObjectLabels(info.parts.map((part) => part.name), 22),
     [info],
@@ -324,15 +363,16 @@ export function ImageViewer({
         ),
     [info, selectedPart],
   );
-  const tex =
-    (texture.mesh === mesh &&
-      textures.find((item) => item.texture.uuid === texture.uuid)) ||
-    textures[0];
-  const source = tex?.texture.image;
+  const choice = resolveImageTexture(
+    textures,
+    preferChecker,
+    texture.mesh === mesh ? texture.uuid : undefined,
+  );
+  const builtIn = choice === uvCheckerTextureId;
+  const tex = builtIn ? undefined : choice;
+  const source = builtIn ? uvCheckerCanvas(checker.style) : tex?.texture.image;
   const image =
-    (source instanceof HTMLImageElement &&
-      source.complete &&
-      source.naturalWidth > 0) ||
+    (source instanceof HTMLImageElement && source.complete && source.naturalWidth > 0) ||
     source instanceof ImageBitmap ||
     source instanceof HTMLCanvasElement ||
     source instanceof OffscreenCanvas
@@ -359,11 +399,7 @@ export function ImageViewer({
       lastRequest.current = requestId;
       lastMesh.current = mesh;
       setCamera(fitCamera);
-      if (requestedTexture) {
-        setTexture({ mesh, uuid: requestedTexture });
-      } else if (meshChanged) {
-        setTexture({ mesh, uuid: "" });
-      }
+      setTexture({ mesh, uuid: requestedTexture ?? "" });
       return;
     }
     if (meshChanged) {
@@ -375,18 +411,11 @@ export function ImageViewer({
 
   const showObjectSelect = !sidebarOpen && info.parts.length > 0;
   const showScopeChip = sidebarOpen && Boolean(selectedPart);
-  const showUvSelect = view !== "texture" && shouldShowUvLayerSelect(layers);
-  const showUvBadge =
-    view !== "texture" && layers.length === 1 && Boolean(channel);
-  const showTextureSelect = view !== "uv" && textures.length > 0;
-  const showOptionsBar =
-    showObjectSelect ||
-    showScopeChip ||
-    showUvSelect ||
-    showUvBadge ||
-    showTextureSelect;
+  const showUvSelect = view !== "texture" && shouldShowUvLayerSelect(layers) && hasChannel;
+  const showUvBadge = view !== "texture" && layers.length === 1 && hasChannel;
+  const showTextureSelect = view !== "uv";
 
-  const textureTooltip = tex
+  const textureTooltip = builtIn ? checkerLabel : tex
     ? `${tex.name}${tex.uses.length ? `\n${tex.uses.join(" / ")}` : ""}`
     : undefined;
 
@@ -438,90 +467,95 @@ export function ImageViewer({
           </button>
         </div>
       </header>
-      {showOptionsBar && (
-        <div className="image-options">
-          {showScopeChip && selectedPart && (
-            <span
-              className="scope-chip"
-              title={`当前物体：${selectedPart.name}（点击 × 查看全部物体）`}
-              data-full-name={selectedPart.name}
+      <div className="image-options">
+        {showScopeChip && selectedPart && (
+          <span
+            className="scope-chip"
+            title={`当前物体：${selectedPart.name}（点击 × 查看全部物体）`}
+            data-full-name={selectedPart.name}
+          >
+            <Box size={12} />
+            <span>{selectedPartLabel}</span>
+            <button
+              type="button"
+              aria-label="查看全部物体"
+              title="返回全部物体"
+              onClick={() => selectObject("")}
             >
-              <Box size={12} />
-              <span>{selectedPartLabel}</span>
-              <button
-                type="button"
-                aria-label="查看全部物体"
-                title="返回全部物体"
-                onClick={() => selectObject("")}
+              <X size={11} />
+            </button>
+          </span>
+        )}
+        {showObjectSelect && (
+          <select
+            className="object-select"
+            aria-label="UV 物体"
+            value={mesh}
+            title={selectedPart?.name ?? "全部物体"}
+            onChange={(e) => selectObject(e.target.value)}
+          >
+            <option value="">全部物体</option>
+            {info.parts.map((part, partIndex) => (
+              <option value={part.uuid} key={part.uuid} title={part.name}>
+                {objectLabels[partIndex] ?? part.name}
+              </option>
+            ))}
+          </select>
+        )}
+        {showUvSelect && (
+          <select
+            className="uv-layer-select"
+            aria-label="UV 层"
+            value={channel}
+            onChange={(e) => {
+              if (preferChecker) setCheckerLayer(e.target.value);
+              else setLayer(e.target.value);
+              reset();
+            }}
+          >
+            {layers.map((item) => (
+              <option key={item} value={item}>
+                {item}
+              </option>
+            ))}
+          </select>
+        )}
+        {showUvBadge && (
+          <span className="uv-layer-badge" title={`当前 UV 通道：${channel}`}>
+            {channel}
+          </span>
+        )}
+        {showTextureSelect && (
+          <select
+            className="texture-select"
+            aria-label="模型贴图"
+            title={textureTooltip}
+            value={builtIn ? uvCheckerTextureId : tex?.texture.uuid}
+            onChange={(e) => setTexture({ mesh, uuid: e.target.value })}
+          >
+            <option value={uvCheckerTextureId}>{checkerLabel}</option>
+            {textures.map((item) => (
+              <option
+                key={item.texture.uuid}
+                value={item.texture.uuid}
+                title={`${item.name}${item.uses.length ? ` · ${item.uses.join(" / ")}` : ""}`}
               >
-                <X size={11} />
-              </button>
-            </span>
-          )}
-          {showObjectSelect && (
-            <select
-              className="object-select"
-              aria-label="UV 物体"
-              value={mesh}
-              title={selectedPart?.name ?? "全部物体"}
-              onChange={(e) => selectObject(e.target.value)}
-            >
-              <option value="">全部物体</option>
-              {info.parts.map((part, partIndex) => (
-                <option value={part.uuid} key={part.uuid} title={part.name}>
-                  {objectLabels[partIndex] ?? part.name}
-                </option>
-              ))}
-            </select>
-          )}
-          {showUvSelect && (
-            <select
-              className="uv-layer-select"
-              aria-label="UV 层"
-              value={channel}
-              onChange={(e) => {
-                setLayer(e.target.value);
-                reset();
-              }}
-            >
-              {layers.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-          )}
-          {showUvBadge && (
-            <span className="uv-layer-badge" title={`当前 UV 通道：${channel}`}>
-              {channel}
-            </span>
-          )}
-          {showTextureSelect && (
-            <select
-              className="texture-select"
-              aria-label="模型贴图"
-              title={textureTooltip}
-              value={tex?.texture.uuid ?? ""}
-              onChange={(e) => setTexture({ mesh, uuid: e.target.value })}
-            >
-              {textures.map((item) => (
-                <option
-                  key={item.texture.uuid}
-                  value={item.texture.uuid}
-                  title={`${item.name}${item.uses.length ? ` · ${item.uses.join(" / ")}` : ""}`}
-                >
-                  {formatTextureLabel(item.name)}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-      )}
+                {formatTextureLabel(item.name)}
+              </option>
+            ))}
+          </select>
+        )}
+        {view !== "texture" && (
+          <WireColorControls color={wireColor} onChange={setWireColor} compact />
+        )}
+      </div>
       <ImageCanvas
         parts={parts}
-        layer={channel}
+        layer={hasChannel ? channel : ""}
         image={image}
+        checkerScale={builtIn ? checker.scale : undefined}
         view={view}
+        wireColor={wireColor}
         topOrigin={topOrigin}
         camera={camera}
         zoomBy={scale}

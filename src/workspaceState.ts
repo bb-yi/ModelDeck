@@ -2,7 +2,7 @@ import type { Appearance } from "./matcap";
 
 export type WorkspaceLayout = "3d" | "split" | "2d";
 export type ImageView = "both" | "uv" | "texture";
-export type ShadingGroup = "material" | "solid" | "matcap" | "attribute";
+export type ShadingGroup = "material" | "solid" | "matcap" | "uv-checker" | "attribute";
 
 export type AttributeMode = "color" | "normal" | "position" | "uv" | "custom";
 export type ColorChannel = "rgb" | "r" | "g" | "b" | "a";
@@ -10,7 +10,11 @@ export type VectorChannel = "rgb" | "x" | "y" | "z";
 export type CustomChannel = "rgb" | "x" | "y" | "z" | "w";
 export type NormalSpace = "world" | "local" | "view" | "tangent";
 export type PositionSpace = "bounds" | "world" | "local";
-export type UvDisplayMode = "rg" | "checker";
+export const uvAttributeModes = [
+  { value: "rg", label: "RG 坐标" },
+  { value: "u", label: "U 分量" },
+  { value: "v", label: "V 分量" },
+] as const;
 
 export interface AttributeConfig {
   mode: AttributeMode;
@@ -20,7 +24,7 @@ export interface AttributeConfig {
   positionSpace: PositionSpace;
   positionChannel: VectorChannel;
   uvLayer: string;
-  uvMode: UvDisplayMode;
+  uvMode: (typeof uvAttributeModes)[number]["value"];
   customAttribute: string;
   customChannel: CustomChannel;
 }
@@ -109,8 +113,26 @@ export function shouldShowUvLayerSelect(layers: readonly string[]) {
   return layers.length > 1;
 }
 
+export function resolveUvLayer(layers: readonly string[], requested: string) {
+  return layers.includes(requested) ? requested : layers[0] ?? "";
+}
+
+export const uvCheckerTextureId = "uv-checker";
+
+export function resolveImageTexture<T extends { texture: { uuid: string } }>(
+  textures: readonly T[],
+  preferChecker: boolean,
+  requested?: string,
+) {
+  if (requested === uvCheckerTextureId) return uvCheckerTextureId;
+  const texture = requested && textures.find((item) => item.texture.uuid === requested);
+  if (texture) return texture;
+  return preferChecker ? uvCheckerTextureId : textures[0] ?? uvCheckerTextureId;
+}
+
 export function getShadingGroup(mode: Appearance): ShadingGroup {
   if (mode === "material") return "material";
+  if (mode === "uv-checker") return "uv-checker";
   if (mode === "attribute") return "attribute";
   if (mode === "clay" || mode === "pearl" || mode === "metal") return "matcap";
   return "solid";
@@ -121,6 +143,7 @@ export function selectShadingGroup(
   group: ShadingGroup,
 ): Appearance {
   if (group === "material") return "material";
+  if (group === "uv-checker") return "uv-checker";
   if (group === "attribute") return "attribute";
   if (group === "matcap") {
     return getShadingGroup(current) === "matcap" ? current : "clay";

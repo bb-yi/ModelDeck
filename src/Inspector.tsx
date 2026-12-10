@@ -12,6 +12,9 @@ import type { ModelInfo } from './inspect';
 import type { Appearance } from './assets';
 import { SurfacePicker } from './SurfacePicker';
 import { AttributeControls } from './AttributeControls';
+import { UvCheckerControls } from './UvCheckerControls';
+import { WireColorControls } from './WireColorControls';
+import type { UvCheckerConfig } from './uvChecker';
 import { MorphControls } from './MorphControls';
 import { LightControls, type Lighting } from './LightControls';
 import type { ImageView } from './ImageViewer';
@@ -36,7 +39,13 @@ export function Inspector({
   attributeConfig,
   setAttributeConfig,
   inspectAttribute,
+  uvChecker,
+  setUvChecker,
+  uvLayers,
+  missingUv,
   wire,
+  wireColor,
+  setWireColor,
   opacity,
   setOpacity,
   lighting,
@@ -67,7 +76,13 @@ export function Inspector({
   attributeConfig: AttributeConfig;
   setAttributeConfig: (config: AttributeConfig) => void;
   inspectAttribute: (attributeName: string) => void;
+  uvChecker: UvCheckerConfig;
+  setUvChecker: (config: UvCheckerConfig) => void;
+  uvLayers: readonly string[];
+  missingUv: number;
   wire: boolean;
+  wireColor: string;
+  setWireColor: (color: string) => void;
   opacity: number;
   setOpacity: (value: number) => void;
   lighting: Lighting;
@@ -133,9 +148,11 @@ export function Inspector({
               <section className="inspector-section">
                 <h3>
                   <Palette size={14} />
-                  {mode === 'attribute' ? '属性可视化' : '着色参数'}
+                  {mode === 'uv-checker' ? 'UV 检查设置' : mode === 'attribute' ? '属性可视化' : '着色参数'}
                 </h3>
-                {mode === 'attribute' ? (
+                {mode === 'uv-checker' ? (
+                  <UvCheckerControls config={uvChecker} onChange={setUvChecker} layers={uvLayers} missing={missingUv} />
+                ) : mode === 'attribute' ? (
                   <AttributeControls
                     info={info}
                     config={attributeConfig}
@@ -159,6 +176,7 @@ export function Inspector({
                     />
                   </label>
                 )}
+                {wire && <WireColorControls color={wireColor} onChange={setWireColor} />}
               </section>
             )}
             <section className="inspector-section">

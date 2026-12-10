@@ -1102,11 +1102,52 @@ svg {
   height: 26px;
   padding: 0 6px;
 }
+.wire-color {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.wire-color .field-label {
+  flex-basis: 100%;
+}
+.wire-presets,
+.wire-picker {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.wire-presets button,
+.wire-picker input {
+  flex: none;
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border: 1px solid hsl(var(--muted-foreground) / 0.55);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.wire-presets button[aria-pressed="true"] {
+  outline: 1px solid hsl(var(--primary));
+  outline-offset: 1px;
+}
+.wire-picker input {
+  width: 23px;
+  background: var(--surface);
+}
+.wire-picker input::-webkit-color-swatch-wrapper { padding: 2px; }
+.wire-picker input::-webkit-color-swatch { border: 0; border-radius: 2px; }
+.wire-picker output {
+  color: hsl(var(--muted-foreground));
+  font: 10px ui-monospace, Consolas, monospace;
+}
+.wire-color.compact { margin-left: auto; }
+.wire-color.compact input { width: 26px; height: 24px; }
 .image-area {
   position: relative;
   min-height: 0;
   flex: 1;
-  background: repeating-conic-gradient(#242a33 0 25%, #2c333d 0 50%) 0 0/20px
+  background: repeating-conic-gradient(#bfc5cc 0 25%, #d6dbe0 0 50%) 0 0/20px
     20px;
 }
 .image-area canvas {
@@ -1679,6 +1720,31 @@ svg {
 .attr-warning > svg {
   flex: none;
   margin-top: 1px;
+}
+.uv-scale-segments button {
+  flex: 1;
+  min-width: 0;
+  padding: 0 3px;
+  font-size: 10.5px;
+}
+.viewport-uv-warning {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  padding: 5px 8px;
+  border: 1px solid #b54d85;
+  border-radius: 6px;
+  background: #412136;
+  color: #fff0f8;
+  font-size: 11px;
+  pointer-events: none;
 }
 
 .attr-summary-block {

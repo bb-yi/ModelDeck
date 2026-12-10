@@ -7,6 +7,7 @@ export type UvBounds = {
 
 export type ImageCamera = { x: number; y: number; zoom: number };
 type Size = { width: number; height: number };
+export type ImageRect = Size & { left: number; top: number };
 
 export const unitUvBounds: Readonly<UvBounds> = {
   minU: 0,
@@ -21,7 +22,7 @@ export function imageCanvasTransform(
   bounds: UvBounds,
   topOrigin: boolean,
   camera: ImageCamera,
-) {
+): { tile: ImageRect; uv: ImageRect } {
   const spanU = bounds.maxU - bounds.minU;
   const spanV = bounds.maxV - bounds.minV;
   const scale =

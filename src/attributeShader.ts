@@ -14,7 +14,7 @@ const vectorChannelMap = { rgb: 0, x: 1, y: 2, z: 3 } as const;
 const customChannelMap = { rgb: 0, x: 1, y: 2, z: 3, w: 4 } as const;
 const normalSpaceMap = { world: 0, local: 1, view: 2, tangent: 3 } as const;
 const positionSpaceMap = { bounds: 0, world: 1, local: 2 } as const;
-const uvModeMap = { rg: 0, checker: 1 } as const;
+const uvModeMap = { rg: 0, u: 1, v: 2 } as const;
 
 function unnormalizedScale(
   attr: T.BufferAttribute | T.InterleavedBufferAttribute | undefined,
@@ -232,20 +232,10 @@ void main() {
     }
     outColor = selectVectorChannel(mapped, uChannel);
   } else if (uMode == 3) {
-    vec2 uv = vAttrUv;
-    vec2 fuv = fract(uv);
-    if (uUvMode == 0) {
-      outColor = vec3(fuv.x, fuv.y, 0.14);
-    } else {
-      vec2 grid = floor(uv * 16.0);
-      float chk = mod(grid.x + grid.y, 2.0);
-      vec2 sub = fract(uv * 16.0);
-      float line = step(0.94, max(sub.x, sub.y));
-      vec3 darkCell = mix(vec3(0.14, 0.16, 0.21), vec3(fuv.x, fuv.y, 0.35), 0.28);
-      vec3 lightCell = mix(vec3(0.84, 0.87, 0.91), vec3(fuv.x, fuv.y, 0.5), 0.22);
-      outColor = mix(darkCell, lightCell, chk);
-      outColor = mix(outColor, vec3(0.95, 0.45, 0.2), line * 0.45);
-    }
+    vec2 uv = fract(vAttrUv);
+    if (uUvMode == 1) outColor = vec3(uv.x);
+    else if (uUvMode == 2) outColor = vec3(uv.y);
+    else outColor = vec3(uv, 0.14);
   } else {
     vec4 raw = vCustomAttr * uCustomScale;
     if (uChannel == 0) {
