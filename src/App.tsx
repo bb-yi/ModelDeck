@@ -19,6 +19,7 @@ import { Inspector, type InspectorTab } from "./Inspector";
 import { ImageViewer, type ImageView } from "./ImageViewer";
 import { defaultUvChecker, type UvCheckerConfig } from "./uvChecker";
 import { defaultWireOpacity, readWireColor, saveWireColor } from "./wireSettings";
+import { defaultViewportOptions } from "./viewportOptions";
 import { TopBar } from "./TopBar";
 import { Sidebar } from "./Sidebar";
 import { AnimationBar, ViewportOverlayHud } from "./ViewportHud";
@@ -114,6 +115,7 @@ export default function App() {
 
   const [wireColor, setWireColor] = useState(() => readWireColor(localStorage));
   const [checker, setChecker] = useState<UvCheckerConfig>(defaultUvChecker);
+  const [viewportOptions, setViewportOptions] = useState(defaultViewportOptions);
   const [wire, setWire] = useState(
     () =>
       localStorage.getItem("overlay-wire") === "on" ||
@@ -276,6 +278,9 @@ export default function App() {
   useEffect(() => {
     stage.current?.setUvCheckerConfig(checker);
   }, [checker]);
+  useEffect(() => {
+    stage.current?.setViewportOptions(viewportOptions);
+  }, [viewportOptions]);
   useEffect(() => {
     stage.current?.setHoveredObject(hoveredObject);
   }, [hoveredObject]);
@@ -893,6 +898,9 @@ export default function App() {
               setWireColor={setWireColor}
               opacity={opacity}
               setOpacity={setOpacity}
+              viewportOptions={viewportOptions}
+              setViewportOptions={setViewportOptions}
+              show3d={!is2dMaximized}
               lighting={lighting}
               changeLighting={setLighting}
               environmentError={environmentError}

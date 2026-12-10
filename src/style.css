@@ -1372,6 +1372,25 @@ svg {
   height: 13px;
   margin: 0;
 }
+.outline-row,
+.cavity-ranges {
+  display: grid;
+  align-items: center;
+  gap: 10px;
+}
+.outline-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.cavity-ranges {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.viewport-options :is(.switch-row, .wire-picker):has(input:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+.viewport-options .wire-picker input:disabled {
+  cursor: default;
+}
 .view-presets {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -2113,6 +2132,9 @@ svg {
   color: hsl(var(--background));
   background: hsl(var(--foreground));
   font-size: 11px;
+}
+[data-radix-popper-content-wrapper]:has(> .tip-passive) {
+  pointer-events: none;
 }
 .drop-layer {
   position: fixed;

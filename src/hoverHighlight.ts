@@ -116,6 +116,13 @@ export class HoverHighlightManager {
   );
   private overlays = new Map<T.Mesh, T.Mesh>();
 
+  setBackfaceCulling(enabled: boolean) {
+    for (const material of [this.hoverMaterial, this.selectedMaterial]) {
+      material.side = enabled ? T.FrontSide : T.DoubleSide;
+      material.needsUpdate = true;
+    }
+  }
+
   sync(
     meshes: Iterable<T.Mesh>,
     hoveredUuid: string,

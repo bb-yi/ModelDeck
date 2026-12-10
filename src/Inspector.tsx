@@ -5,6 +5,7 @@ import {
   Eye,
   Film,
   Palette,
+  SlidersHorizontal,
   Sun,
   X,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import { MorphControls } from './MorphControls';
 import { LightControls, type Lighting } from './LightControls';
 import type { ImageView } from './ImageViewer';
 import type { Backdrop, CameraView, Stage } from './stage';
+import { supportsScreenEffects, type ViewportOptions } from './viewportOptions';
 import {
   formatTextureLabel,
   hasContextualShadingControls,
@@ -48,6 +50,9 @@ export function Inspector({
   setWireColor,
   opacity,
   setOpacity,
+  viewportOptions,
+  setViewportOptions,
+  show3d,
   lighting,
   changeLighting,
   environmentError,
@@ -85,6 +90,9 @@ export function Inspector({
   setWireColor: (color: string) => void;
   opacity: number;
   setOpacity: (value: number) => void;
+  viewportOptions: ViewportOptions;
+  setViewportOptions: (value: ViewportOptions) => void;
+  show3d: boolean;
   lighting: Lighting;
   changeLighting: (value: Lighting) => void;
   environmentError: string;
@@ -103,6 +111,7 @@ export function Inspector({
   pause: () => void;
 }) {
   const showShadingOptions = hasContextualShadingControls(mode, wire);
+  const screenEffectsAvailable = supportsScreenEffects(mode);
   const rigBadge =
     (info?.morphGroups.length ?? 0) + (info?.clips.length ?? 0);
 
@@ -177,6 +186,77 @@ export function Inspector({
                   </label>
                 )}
                 {wire && <WireColorControls color={wireColor} onChange={setWireColor} />}
+              </section>
+            )}
+            {show3d && (
+              <section className="inspector-section viewport-options" aria-label="视口选项">
+                <h3><SlidersHorizontal size={14} />视口选项</h3>
+                <label className="switch-row">
+                  <span>背面剔除</span>
+                  <input
+                    type="checkbox"
+                    checked={viewportOptions.cullBackfaces}
+                    onChange={(e) => setViewportOptions({ ...viewportOptions, cullBackfaces: e.target.checked })}
+                  />
+                  <i aria-hidden="true" />
+                </label>
+                <div className="outline-row">
+                  <label className="switch-row">
+                    <span>轮廓</span>
+                    <input
+                      type="checkbox"
+                      checked={viewportOptions.outline}
+                      disabled={!screenEffectsAvailable}
+                      onChange={(e) => setViewportOptions({ ...viewportOptions, outline: e.target.checked })}
+                    />
+                    <i aria-hidden="true" />
+                  </label>
+                  <label className="wire-picker" title={`轮廓颜色 ${viewportOptions.outlineColor}`}>
+                    <input
+                      type="color"
+                      aria-label="轮廓颜色"
+                      value={viewportOptions.outlineColor}
+                      disabled={!screenEffectsAvailable || !viewportOptions.outline}
+                      onChange={(e) => setViewportOptions({ ...viewportOptions, outlineColor: e.target.value })}
+                    />
+                  </label>
+                </div>
+                <label className="switch-row">
+                  <span>Cavity <small>屏幕空间</small></span>
+                  <input
+                    type="checkbox"
+                    aria-label="Cavity"
+                    checked={viewportOptions.cavity}
+                    disabled={!screenEffectsAvailable}
+                    onChange={(e) => setViewportOptions({ ...viewportOptions, cavity: e.target.checked })}
+                  />
+                  <i aria-hidden="true" />
+                </label>
+                {viewportOptions.cavity && screenEffectsAvailable && (
+                  <div className="cavity-ranges">
+                    {(['ridge', 'valley'] as const).map((key) => {
+                      const label = key === 'ridge' ? '脊线' : '谷线';
+                      return (
+                        <label className="range-row" key={key}>
+                          <span>{label}</span>
+                          <output>{viewportOptions[key].toFixed(2)}</output>
+                          <input
+                            aria-label={label}
+                            type="range"
+                            min="0"
+                            max="2"
+                            step="0.05"
+                            value={viewportOptions[key]}
+                            onChange={(e) => setViewportOptions({ ...viewportOptions, [key]: e.target.valueAsNumber })}
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+                {!screenEffectsAvailable && (
+                  <div className="field-label">属性可视化中暂停轮廓和 Cavity。</div>
+                )}
               </section>
             )}
             <section className="inspector-section">

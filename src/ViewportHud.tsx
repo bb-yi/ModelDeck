@@ -28,7 +28,7 @@ function HudButton({
   disabled?: boolean;
 }) {
   return (
-    <Tip label={label}>
+    <Tip label={label} side="left" passive>
       <button
         aria-label={label}
         disabled={disabled}

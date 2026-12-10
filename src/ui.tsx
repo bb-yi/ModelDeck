@@ -14,15 +14,19 @@ export const Tips = Tooltip.Provider;
 export function Tip({
   label,
   children,
+  side,
+  passive = false,
 }: {
   label: string;
   children: ReactElement;
+  side?: 'top' | 'right' | 'bottom' | 'left';
+  passive?: boolean;
 }) {
   return (
-    <Tooltip.Root>
+    <Tooltip.Root disableHoverableContent={passive || undefined}>
       <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
       <Tooltip.Portal>
-        <Tooltip.Content className="tip" sideOffset={7}>
+        <Tooltip.Content className={passive ? 'tip tip-passive' : 'tip'} side={side} sideOffset={7}>
           {label}
         </Tooltip.Content>
       </Tooltip.Portal>

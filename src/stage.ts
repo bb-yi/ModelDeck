@@ -15,6 +15,8 @@ import { AttributeMaterialManager } from './attributeShader';
 import { defaultUvChecker, type UvCheckerConfig } from './uvChecker';
 import { UvCheckerMaterial } from './uvCheckerMaterial';
 import { defaultWireColor, defaultWireOpacity } from './wireSettings';
+import { ViewportEffects } from './viewportEffects';
+import { defaultViewportOptions, getScreenEffects, type ViewportOptions } from './viewportOptions';
 
 export const backdrops = {
   studio: 'var(--studio)',
@@ -133,6 +135,9 @@ export class Stage {
   private wireOn = false;
   private edges = new Map<T.Mesh, T.Mesh>();
   private highlights = new HoverHighlightManager();
+  private viewportOptions = defaultViewportOptions;
+  private originalSides = new Map<T.Material, T.Side>();
+  private viewportEffects?: ViewportEffects;
   private attributeMaterials = new AttributeMaterialManager();
   private appearanceMode: Appearance = 'material';
   private attributeConfig: AttributeConfig = defaultAttributeConfig;
@@ -269,6 +274,8 @@ export class Stage {
     this.selection.visible = false;
     this.selection.setFromObject(this.emptySelection);
     this.highlights.clear();
+    this.restoreMaterialSides();
+    this.viewportEffects?.clear();
     this.attributeMaterials.clear();
     this.uvCheckerLayers = [];
     for (const m of this.flats.values()) m.dispose();
@@ -391,10 +398,26 @@ export class Stage {
       h = this.host.clientHeight;
     if (!w || !h) return;
     if (this.selection.visible) this.selection.update();
+    const effects = this.originals.size
+      ? getScreenEffects(this.viewportOptions, this.appearanceMode)
+      : undefined;
+    let render = (camera: T.Camera) => this.renderer.render(this.scene, camera);
+    if (effects) {
+      const post = this.viewportEffects ??= new ViewportEffects();
+      post.setSize(
+        this.multi ? Math.ceil(w / 2) : w,
+        this.multi ? Math.ceil(h / 2) : h,
+        this.renderer.getPixelRatio(),
+      );
+      render = (camera) => {
+        this.renderer.render(this.scene, camera);
+        post.render(this.renderer, this.scene, camera, this.originals.keys(), effects);
+      };
+    }
     if (!this.multi) {
       this.renderer.setScissorTest(false);
       this.renderer.setViewport(0, 0, w, h);
-      this.renderer.render(this.scene, this.activeCamera);
+      render(this.activeCamera);
       return;
     }
     this.renderer.setScissorTest(true);
@@ -407,7 +430,7 @@ export class Stage {
         height = i < 2 ? h - bottom : bottom;
       this.renderer.setViewport(x, y, width, height);
       this.renderer.setScissor(x, y, width, height);
-      this.renderer.render(this.scene, c);
+      render(c);
     });
     this.renderer.setScissorTest(false);
   }
@@ -531,6 +554,33 @@ export class Stage {
   setUvCheckerConfig(config: UvCheckerConfig) {
     this.uvCheckerConfig = config;
     if (this.appearanceMode === 'uv-checker') this.setAppearance('uv-checker');
+  }
+  setViewportOptions(options: ViewportOptions) {
+    const cullingChanged = this.viewportOptions.cullBackfaces !== options.cullBackfaces;
+    this.viewportOptions = options;
+    if (cullingChanged) {
+      if (options.cullBackfaces) this.cullMaterialBackfaces();
+      else this.restoreMaterialSides();
+      this.highlights.setBackfaceCulling(options.cullBackfaces);
+    }
+    this.draw();
+  }
+  private cullMaterialBackfaces() {
+    for (const mesh of this.originals.keys()) {
+      for (const material of [mesh.material].flat()) {
+        if (material.side === T.FrontSide) continue;
+        this.originalSides.set(material, material.side);
+        material.side = T.FrontSide;
+        material.needsUpdate = true;
+      }
+    }
+  }
+  private restoreMaterialSides() {
+    for (const [material, side] of this.originalSides) {
+      material.side = side;
+      material.needsUpdate = true;
+    }
+    this.originalSides.clear();
   }
   setLightDirection(azimuth: number, elevation: number) {
     const a = T.MathUtils.degToRad(azimuth),
@@ -660,6 +710,8 @@ export class Stage {
       : undefined;
   }
   setAppearance(mode: Appearance) {
+    this.restoreMaterialSides();
+    if (mode !== this.appearanceMode) this.viewportEffects?.clear();
     this.appearanceMode = mode;
     if (mode === 'uv-checker' && this.originals.size) {
       const checker = this.uvCheckerMaterial ??= new UvCheckerMaterial(
@@ -672,6 +724,7 @@ export class Stage {
       for (const mesh of this.originals.keys()) {
         mesh.material = layer && mesh.geometry.hasAttribute(layer) ? material : checker.missing;
       }
+      if (this.viewportOptions.cullBackfaces) this.cullMaterialBackfaces();
       this.draw();
       return;
     }
@@ -736,6 +789,7 @@ export class Stage {
         );
       } else mesh.material = mode === 'material' ? original : override;
     }
+    if (this.viewportOptions.cullBackfaces) this.cullMaterialBackfaces();
     this.draw();
   }
   setGrid(on: boolean) {
@@ -751,6 +805,7 @@ export class Stage {
     this.hdr?.dispose();
     this.clear();
     this.highlights.dispose();
+    this.viewportEffects?.dispose();
     this.attributeMaterials.dispose();
     this.uvCheckerMaterial?.dispose();
     this.selection.dispose();
