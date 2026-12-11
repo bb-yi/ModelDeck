@@ -15,7 +15,7 @@ for (const file of [
   'license.assimp.txt',
   'license.assimpjs.txt',
 ])
-  await copyFile('node_modules/assimpjs/dist/' + file, decoders + '/' + file);
+  await copyFile('vendor/fbx-decoder/' + file, decoders + '/' + file);
 await mkdir(decoders + '/draco', { recursive: true });
 for (const file of [
   'draco_decoder.js',

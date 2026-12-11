@@ -1492,8 +1492,7 @@ svg {
   padding: 8px 3px 5px;
   overflow-wrap: anywhere;
 }
-.property b,
-.bone-property b {
+.property b {
   font-size: 10px;
   font-weight: 520;
 }

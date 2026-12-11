@@ -27,20 +27,21 @@ export type Phase = (message: string) => void;
 const draco = new DRACOLoader().setDecoderPath('/decoders/draco/');
 
 const pendingWrites = new Map<string, Promise<void>>();
+// Bump when the converter changes the scene representation.
+const fbxCacheVersion = 'assimp-5.2-modeldeck-1';
 async function convertFbx(
   url: string,
   file: ModelFile,
   signal: AbortSignal,
   phase: Phase,
 ) {
-  const key =
-    url + '?assimp=0010&revision=' + file.revision + '&size=' + file.size;
+  const key = `${url}?converter=${fbxCacheVersion}&revision=${file.revision}&size=${file.size}`;
   const cache = await caches.open('modeldeck-fbx-v1').catch(() => null);
   await pendingWrites.get(key);
   const cached = await cache?.match(key);
-  if (cached) return cached.arrayBuffer();
   signal.throwIfAborted();
-  phase('正在转换 FBX');
+  if (cached) return cached.arrayBuffer();
+  phase('正在读取 FBX');
   const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
     const worker = new Worker('/fbx-worker.js');
     const abort = () => {
@@ -57,6 +58,10 @@ async function convertFbx(
       reject(new Error(e.message));
     };
     worker.onmessage = ({ data }) => {
+      if (data.phase) {
+        phase(data.phase);
+        return;
+      }
       finish();
       if (data.error) reject(new Error(data.error));
       else resolve(data.bytes);

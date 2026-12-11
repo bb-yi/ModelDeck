@@ -1,0 +1,163 @@
+.material-row:hover {
+  background: hsl(var(--primary) / 0.08);
+  border-radius: 5px;
+}
+
+.material-texture {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 0;
+  font-size: 10px;
+}
+
+.material-texture span:first-child {
+  color: hsl(var(--muted-foreground));
+  flex: none;
+}
+
+.material-texture span:last-child,
+.rig-node span,
+.bone-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rig-tree,
+.rig-tree ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.rig-tree {
+  padding-top: 5px;
+  margin-top: 5px;
+  border-top: 1px solid var(--line);
+}
+
+.rig-tree-row {
+  display: flex;
+  align-items: center;
+  min-height: 25px;
+  border-radius: 5px;
+}
+
+.rig-tree-row:hover {
+  background: var(--fill-hover);
+}
+
+.rig-tree-row.selected {
+  background: hsl(var(--primary) / 0.16);
+  box-shadow: inset 2px 0 hsl(var(--primary));
+}
+
+.rig-disclosure {
+  flex: 0 0 18px;
+  display: grid;
+  place-items: center;
+  min-height: 22px;
+}
+
+.rig-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  min-height: 25px;
+  text-align: left;
+  padding-right: 5px;
+}
+
+.rig-node svg {
+  flex: none;
+  color: hsl(var(--muted-foreground));
+}
+
+.rig-tree-row.selected svg {
+  color: hsl(var(--primary));
+}
+
+.bone-title {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 11px;
+}
+
+.bone-field {
+  margin-bottom: 7px;
+}
+
+.bone-field small,
+.bone-field label > span {
+  color: hsl(var(--muted-foreground));
+  font-size: 10px;
+}
+
+.bone-axes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.bone-axes label {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--fill);
+}
+
+.bone-axes input {
+  width: 100%;
+  min-width: 0;
+  height: 23px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+
+.bone-axes input::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+.bone-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.bone-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: 10px;
+}
+
+.bone-actions button:not(:disabled):hover {
+  background: var(--fill-hover);
+}
+
+.bone-actions button:disabled {
+  opacity: 0.42;
+}
+
+.bone-key-status {
+  flex: none;
+  color: #e8ac49;
+}

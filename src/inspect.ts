@@ -1,4 +1,5 @@
 import * as T from "three";
+import { inspectRig } from "./rig.ts";
 export interface VertexAttributeDetail {
   name: string;
   itemSize: number;
@@ -40,15 +41,30 @@ function arrayTypeName(attr: T.BufferAttribute | T.InterleavedBufferAttribute) {
   return ctor.replace(/Array$/, "");
 }
 
+const textureSlots: Record<string, string> = {
+  map: "底色", normalMap: "法线", roughnessMap: "粗糙度", metalnessMap: "金属度",
+  aoMap: "环境遮蔽", emissiveMap: "自发光", alphaMap: "透明度", bumpMap: "凹凸",
+  displacementMap: "置换", lightMap: "光照", specularMap: "高光", envMap: "环境反射",
+  clearcoatMap: "清漆", clearcoatNormalMap: "清漆法线", clearcoatRoughnessMap: "清漆粗糙度",
+  transmissionMap: "透射", thicknessMap: "厚度", sheenColorMap: "织物光泽颜色",
+  sheenRoughnessMap: "织物光泽粗糙度", specularColorMap: "高光颜色",
+  specularIntensityMap: "高光强度", anisotropyMap: "各向异性",
+  iridescenceMap: "虹彩", iridescenceThicknessMap: "虹彩厚度",
+};
+
 export function inspectModel(root: T.Object3D, size: T.Vector3) {
   let meshes = 0,
     triangles = 0,
     vertices = 0,
     points = 0,
     meshesWithColor = 0;
-  const materials = new Set<T.Material>(),
-    textures = new Map<T.Texture, string[]>(),
-    bones = new Set<T.Bone>();
+  const textures = new Map<T.Texture, string[]>();
+  const materials = new Map<T.Material, {
+    id: string;
+    name: string;
+    type: string;
+    textures: { slot: string; label: string; textureId: string }[];
+  }>();
   const parts: {
     uuid: string;
     name: string;
@@ -67,14 +83,28 @@ export function inspectModel(root: T.Object3D, size: T.Vector3) {
     { detail: VertexAttributeDetail; meshCount: number }
   >();
   root.traverse((n) => {
-    if (n instanceof T.Bone) bones.add(n);
-    if (n instanceof T.SkinnedMesh)
-      n.skeleton.bones.forEach((b) => bones.add(b));
     if (!(n instanceof T.Mesh || n instanceof T.Points || n instanceof T.Line))
       return;
     const g = n.geometry,
       count = g.attributes.position?.count ?? 0,
       materialList = [n.material].flat();
+    const textureIds = new Set<string>();
+    for (const material of materialList) {
+      let entry = materials.get(material);
+      if (!entry) {
+        const name = material.name || material.type;
+        entry = { id: material.uuid, name, type: material.type, textures: [] };
+        for (const [slot, texture] of Object.entries(material)) {
+          if (!(texture instanceof T.Texture)) continue;
+          const uses = textures.get(texture) ?? [];
+          uses.push(`${name} · ${slot}`);
+          textures.set(texture, uses);
+          entry.textures.push({ slot, label: textureSlots[slot] ?? slot, textureId: texture.uuid });
+        }
+        materials.set(material, entry);
+      }
+      for (const { textureId } of entry.textures) textureIds.add(textureId);
+    }
     const attributeDetails: VertexAttributeDetail[] = (
       Object.entries(g.attributes) as [
         string,
@@ -123,20 +153,7 @@ export function inspectModel(root: T.Object3D, size: T.Vector3) {
       attributeDetails,
       hasVertexColor,
       geometry: g,
-      textureIds:
-        n instanceof T.Mesh
-          ? [
-              ...new Set(
-                materialList.flatMap((material) =>
-                  Object.values(material)
-                    .filter(
-                      (value): value is T.Texture => value instanceof T.Texture,
-                    )
-                    .map((texture) => texture.uuid),
-                ),
-              ),
-            ]
-          : [],
+      textureIds: [...textureIds],
       uvLayers:
         n instanceof T.Mesh
           ? Object.keys(g.attributes)
@@ -144,15 +161,7 @@ export function inspectModel(root: T.Object3D, size: T.Vector3) {
               .sort()
           : [],
     });
-    for (const m of materialList) materials.add(m);
   });
-  for (const m of materials)
-    for (const [slot, v] of Object.entries(m)) {
-      if (!(v instanceof T.Texture)) continue;
-      const uses = textures.get(v) ?? [];
-      uses.push(`${m.name || m.type} · ${slot}`);
-      textures.set(v, uses);
-    }
   const morphGroups: MorphChannelGroup[] = [...morphGroupMap.entries()].map(
     ([name, targets]) => ({
       name,
@@ -190,14 +199,8 @@ export function inspectModel(root: T.Object3D, size: T.Vector3) {
     hasVertexColor: meshesWithColor > 0,
     meshesWithColor,
     missingVertexColorMeshes: Math.max(0, meshes - meshesWithColor),
-    bones: [...bones].map((b, i) => ({
-      name: b.name || "骨骼 " + (i + 1),
-      parent: b.parent instanceof T.Bone ? b.parent.name : "",
-    })),
-    materials: [...materials].map((m) => ({
-      name: m.name || m.type,
-      type: m.type,
-    })),
+    rig: inspectRig(root),
+    materials: [...materials.values()],
     textures: [...textures].map(([t, uses], i) => ({
       texture: t,
       uses,

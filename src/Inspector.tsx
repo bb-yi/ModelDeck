@@ -17,6 +17,9 @@ import { UvCheckerControls } from './UvCheckerControls';
 import { WireColorControls } from './WireColorControls';
 import type { UvCheckerConfig } from './uvChecker';
 import { MorphControls } from './MorphControls';
+import { BoneControls } from './BoneControls';
+import { MaterialInspection } from './MaterialInspection';
+import type { ModelFile } from './assets';
 import { LightControls, type Lighting } from './LightControls';
 import type { ImageView } from './ImageViewer';
 import type { Backdrop, CameraView, Stage } from './stage';
@@ -31,7 +34,7 @@ export type InspectorTab = 'display' | 'summary' | 'rig';
 
 export function Inspector({
   info,
-  modelName,
+  file,
   stage,
   tab,
   setTab,
@@ -68,10 +71,15 @@ export function Inspector({
   setClip,
   bones,
   setBones,
+  selectedBone,
+  playing,
+  time,
+  refreshPose,
+  saveMotion,
   pause,
 }: {
   info: ModelInfo | null;
-  modelName?: string;
+  file?: ModelFile;
   stage: Stage | null;
   tab: InspectorTab;
   setTab: (tab: InspectorTab) => void;
@@ -108,12 +116,18 @@ export function Inspector({
   setClip: (index: number) => void;
   bones: boolean;
   setBones: (value: boolean) => void;
+  selectedBone: string;
+  playing: boolean;
+  time: number;
+  refreshPose: () => void;
+  saveMotion: (text: string, name: string) => Promise<boolean>;
   pause: () => void;
 }) {
   const showShadingOptions = hasContextualShadingControls(mode, wire);
   const screenEffectsAvailable = supportsScreenEffects(mode);
   const rigBadge =
-    (info?.morphGroups.length ?? 0) + (info?.clips.length ?? 0);
+    (info?.morphGroups.length ?? 0) + (info?.clips.length ?? 0) + (info?.rig.roots.length ?? 0);
+  const modelName = file?.name;
 
   return (
     <aside className="inspector" aria-label="模型检查面板">
@@ -150,7 +164,7 @@ export function Inspector({
           </button>
         ))}
       </nav>
-      <div className="inspect-body">
+      <div className="inspect-body" onScroll={() => stage?.setHoveredMaterial('')}>
         {tab === 'display' && (
           <>
             {showShadingOptions && (
@@ -441,17 +455,7 @@ export function Inspector({
                     </div>
                   ))}
                 </details>
-                <details className="data-group">
-                  <summary>
-                    材质 <span>{info.materials.length}</span>
-                  </summary>
-                  {info.materials.map((material, index) => (
-                    <div className="property" key={index}>
-                      <b>{material.name}</b>
-                      <small>{material.type}</small>
-                    </div>
-                  ))}
-                </details>
+                <MaterialInspection info={info} stage={stage} preview={(texture) => openImage('texture', texture)} />
                 <details className="data-group" open={info.textures.length > 0}>
                   <summary>
                     纹理 <span>{info.textures.length}</span>
@@ -496,6 +500,22 @@ export function Inspector({
               </p>
             ) : (
               <>
+                {info.rig.bones.size > 0 && (
+                  <>
+                    <section className="inspector-section">
+                      <label className="switch-row">
+                        <span>
+                          <Activity size={14} />
+                          显示骨架 <small>{info.rig.bones.size}</small>
+                        </span>
+                        <input type="checkbox" checked={bones} onChange={(event) => setBones(event.target.checked)} />
+                        <i />
+                      </label>
+                    </section>
+                    {file && stage && <BoneControls key={info.rig.roots[0].id} rig={info.rig} selected={selectedBone}
+                      file={file} stage={stage} playing={playing} time={time} pause={pause} save={saveMotion} refresh={refreshPose} />}
+                  </>
+                )}
                 {info.morphGroups.length > 0 && info.clips.length === 0 && (
                   <MorphControls info={info} stage={stage} pause={pause} />
                 )}
@@ -529,35 +549,6 @@ export function Inspector({
                 </section>
                 {(info.morphGroups.length === 0 || info.clips.length > 0) && (
                   <MorphControls info={info} stage={stage} pause={pause} />
-                )}
-                {info.bones.length > 0 && (
-                  <>
-                    <section className="inspector-section">
-                      <label className="switch-row">
-                        <span>
-                          <Activity size={14} />
-                          显示骨架 <small>{info.bones.length}</small>
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={bones}
-                          onChange={(event) => setBones(event.target.checked)}
-                        />
-                        <i />
-                      </label>
-                    </section>
-                    <details className="data-group">
-                      <summary>
-                        骨骼层级 <span>{info.bones.length}</span>
-                      </summary>
-                      {info.bones.map((bone, index) => (
-                        <div className="property bone-property" key={index}>
-                          <b>{bone.name}</b>
-                          {bone.parent && <small>父级 · {bone.parent}</small>}
-                        </div>
-                      ))}
-                    </details>
-                  </>
                 )}
               </>
             )}

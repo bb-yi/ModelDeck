@@ -21,7 +21,7 @@ test("inspection preserves independent morph channels, named clips, unique skele
   }
   root.animations = [new T.AnimationClip("Run", 2, [])];
   const s = inspectModel(root, new T.Vector3(1, 2, 3));
-  assert.equal(s.bones.length, 1);
+  assert.equal(s.rig.bones.size, 1);
   assert.equal(s.meshes, 2);
   assert.equal(s.triangles, 24);
   assert.equal(s.materials.length, 1);

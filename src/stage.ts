@@ -17,6 +17,10 @@ import { UvCheckerMaterial } from './uvCheckerMaterial';
 import { defaultWireColor, defaultWireOpacity } from './wireSettings';
 import { ViewportEffects } from './viewportEffects';
 import { defaultViewportOptions, getScreenEffects, type ViewportOptions } from './viewportOptions';
+import { BoneAnimation, type BoneField } from './boneAnimation';
+import { RigOverlay } from './rigOverlay';
+import type { Rig } from './rig';
+import type { ModelFile } from './assets';
 
 export const backdrops = {
   studio: 'var(--studio)',
@@ -147,9 +151,11 @@ export class Stage {
   private uvTopOrigin = false;
   private hoveredObject = '';
   private selectedObject = '';
-  private skeleton?: T.SkeletonHelper;
-  private mixer?: T.AnimationMixer;
-  private action?: T.AnimationAction;
+  private hoveredMaterial = '';
+  private rig?: Rig;
+  private rigOverlay?: RigOverlay;
+  private animation?: BoneAnimation;
+  onBonePicked?: (id: string) => void;
   private running = false;
   private last = 0;
   private tickAt = 0;
@@ -200,6 +206,7 @@ export class Stage {
     this.controlArea.className = 'orbit-area';
     host.append(this.controlArea);
     this.controls = bindControls(this.camera, this.controlArea);
+    this.bindBonePicking(this.controlArea, this.camera);
     this.controls.mouseButtons = {
       LEFT: T.MOUSE.ROTATE,
       MIDDLE: T.MOUSE.DOLLY,
@@ -211,6 +218,7 @@ export class Stage {
       area.hidden = true;
       host.append(area);
       const controls = bindControls(camera, area);
+      this.bindBonePicking(area, camera);
       controls.enableRotate = false;
       controls.mouseButtons.LEFT = T.MOUSE.PAN;
       controls.touches.ONE = T.TOUCH.PAN;
@@ -250,16 +258,34 @@ export class Stage {
     });
     this.observer.observe(host);
   }
+  private bindBonePicking(area: HTMLDivElement, camera: T.Camera) {
+    let start: { id: number; x: number; y: number } | undefined;
+    area.addEventListener('pointerdown', (e) => {
+      start = this.rigOverlay?.visible && e.button === 0
+        ? { id: e.pointerId, x: e.clientX, y: e.clientY }
+        : undefined;
+    });
+    area.addEventListener('pointermove', (e) => {
+      if (e.pointerId === start?.id && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) start = undefined;
+    });
+    area.addEventListener('pointercancel', () => { start = undefined; });
+    area.addEventListener('pointerup', (e) => {
+      if (e.pointerId !== start?.id) return;
+      start = undefined;
+      const id = this.rigOverlay?.pick(camera, area.getBoundingClientRect(), e.clientX, e.clientY);
+      if (id) this.onBonePicked?.(id);
+    });
+  }
   draw = () => {
     if (!this.frame)
       this.frame = requestAnimationFrame(() => {
         this.frame = 0;
-        if (this.running && this.action && this.mixer) {
+        if (this.running && this.animation) {
           const now = performance.now();
-          this.mixer.update(Math.min(0.2, (now - this.last) / 1000));
+          this.animation.advance(Math.min(0.2, (now - this.last) / 1000));
           this.last = now;
           if (now - this.tickAt > 60) {
-            this.onTime?.(this.action.time);
+            this.onTime?.(this.animation.time);
             this.tickAt = now;
           }
         }
@@ -271,6 +297,7 @@ export class Stage {
     this.running = false;
     this.hoveredObject = '';
     this.selectedObject = '';
+    this.hoveredMaterial = '';
     this.selection.visible = false;
     this.selection.setFromObject(this.emptySelection);
     this.highlights.clear();
@@ -282,16 +309,15 @@ export class Stage {
     for (const m of this.randomColors.values()) m.dispose();
     this.flats.clear();
     this.randomColors.clear();
-    if (this.skeleton) {
-      this.scene.remove(this.skeleton);
-      this.skeleton.dispose();
-      this.skeleton = undefined;
+    if (this.rigOverlay) {
+      this.rigOverlay.removeFromParent();
+      this.rigOverlay.dispose();
+      this.rigOverlay = undefined;
     }
+    this.rig = undefined;
     if (this.model) {
-      this.mixer?.stopAllAction();
-      this.mixer?.uncacheRoot(this.model);
-      this.mixer = undefined;
-      this.action = undefined;
+      this.animation?.dispose();
+      this.animation = undefined;
       for (const edge of this.edges.values()) edge.removeFromParent();
       this.edges.clear();
       for (const [mesh, material] of this.originals) mesh.material = material;
@@ -319,16 +345,13 @@ export class Stage {
       if (n instanceof T.Mesh) this.originals.set(n, n.material);
     });
     this.uvCheckerLayers = info.uvLayers;
-    if (info.clips.length) {
-      this.mixer = new T.AnimationMixer(object);
-      this.selectClip(0);
-    }
-    if (info.bones.length) {
-      this.skeleton = new T.SkeletonHelper(object);
-      for (const m of [this.skeleton.material].flat()) m.depthTest = false;
-      this.skeleton.renderOrder = 10;
-      this.skeleton.visible = false;
-      this.scene.add(this.skeleton);
+    this.rig = info.rig;
+    if (info.clips.length || info.rig.bones.size) this.animation = new BoneAnimation(object, info.rig);
+    if (info.rig.bones.size) {
+      this.rigOverlay = new RigOverlay(info.rig);
+      this.scene.add(this.rigOverlay);
+      // Poses can move a skin outside its imported rest bounds.
+      for (const mesh of this.originals.keys()) if (mesh instanceof T.SkinnedMesh) mesh.frustumCulled = false;
     }
     this.setAppearance(appearance);
     this.grid.visible = grid;
@@ -398,6 +421,10 @@ export class Stage {
       h = this.host.clientHeight;
     if (!w || !h) return;
     if (this.selection.visible) this.selection.update();
+    if (this.rigOverlay?.visible) {
+      this.model?.updateMatrixWorld();
+      this.rigOverlay.update();
+    }
     const effects = this.originals.size
       ? getScreenEffects(this.viewportOptions, this.appearanceMode)
       : undefined;
@@ -520,20 +547,24 @@ export class Stage {
     this.selection.visible =
       isNonMesh && Boolean(object && object.layers.isEnabled(0));
     if (isNonMesh && object) this.selection.setFromObject(object);
-    this.highlights.sync(
-      this.originals.keys(),
-      this.hoveredObject,
-      this.selectedObject,
-    );
-    this.draw();
+    this.syncHighlights();
   }
   setHoveredObject(uuid: string) {
     if (this.hoveredObject === uuid) return;
     this.hoveredObject = uuid;
+    this.syncHighlights();
+  }
+  setHoveredMaterial(id: string) {
+    if (this.hoveredMaterial === id) return;
+    this.hoveredMaterial = id;
+    this.syncHighlights();
+  }
+  private syncHighlights() {
     this.highlights.sync(
-      this.originals.keys(),
+      this.originals,
       this.hoveredObject,
       this.selectedObject,
+      this.hoveredMaterial,
     );
     this.draw();
   }
@@ -563,7 +594,8 @@ export class Stage {
       else this.restoreMaterialSides();
       this.highlights.setBackfaceCulling(options.cullBackfaces);
     }
-    this.draw();
+    if (this.hoveredMaterial) this.syncHighlights();
+    else this.draw();
   }
   private cullMaterialBackfaces() {
     for (const mesh of this.originals.keys()) {
@@ -644,32 +676,48 @@ export class Stage {
     this.draw();
   }
   setBones(on: boolean) {
-    if (this.skeleton) this.skeleton.visible = on;
+    if (this.rigOverlay) this.rigOverlay.visible = on;
+    this.draw();
+  }
+  selectBone(id: string) {
+    if (this.rig) this.rigOverlay?.select(id, this.rig);
     this.draw();
   }
   selectClip(index: number) {
-    if (!this.model || !this.mixer) return;
-    this.action?.stop();
-    const clip = this.model.animations[index];
-    this.action = clip ? this.mixer.clipAction(clip).reset().play() : undefined;
     this.running = false;
-    this.mixer.update(0);
+    this.animation?.selectClip(index);
     this.onTime?.(0);
     this.draw();
   }
   play(value: boolean) {
-    this.running = !!this.action && value;
+    this.running = !!this.animation?.hasClip && value;
+    if (this.running) this.animation?.clearPreview();
     this.last = performance.now();
+    if (!value && this.animation) this.onTime?.(this.animation.time);
     this.draw();
   }
   seek(seconds: number) {
-    if (!this.action || !this.mixer) return;
-    this.action.time = Math.min(
-      seconds,
-      Math.max(0, this.action.getClip().duration - 1e-7),
-    );
-    this.mixer.update(0);
-    this.onTime?.(seconds);
+    this.animation?.seek(seconds);
+    this.onTime?.(this.animation?.time ?? 0);
+    this.draw();
+  }
+  get boneAnimation() { return this.animation; }
+  editBone(id: string, field: BoneField, axis: number, value: number, gesture: object) {
+    this.animation?.setComponent(id, field, axis, value, gesture);
+    this.draw();
+  }
+  boneCommand(id: string, command: 'reset' | 'undo' | 'insert' | 'delete') {
+    const animation = this.animation;
+    if (!animation) return;
+    if (command === 'reset') animation.resetPose(id);
+    else if (command === 'undo') animation.undo();
+    else if (command === 'insert') animation.setKey(id);
+    else animation.removeKey(id);
+    this.onTime?.(animation.time);
+    this.draw();
+  }
+  loadMotion(text: string, file: ModelFile) {
+    this.animation?.load(text, file);
     this.draw();
   }
   morph(uuid: string, index: number, weight: number) {
@@ -725,7 +773,8 @@ export class Stage {
         mesh.material = layer && mesh.geometry.hasAttribute(layer) ? material : checker.missing;
       }
       if (this.viewportOptions.cullBackfaces) this.cullMaterialBackfaces();
-      this.draw();
+      if (this.hoveredMaterial) this.syncHighlights();
+      else this.draw();
       return;
     }
     let override: T.Material = this.material;
@@ -790,7 +839,8 @@ export class Stage {
       } else mesh.material = mode === 'material' ? original : override;
     }
     if (this.viewportOptions.cullBackfaces) this.cullMaterialBackfaces();
-    this.draw();
+    if (this.hoveredMaterial) this.syncHighlights();
+    else this.draw();
   }
   setGrid(on: boolean) {
     this.grid.visible = !!this.model && on;

@@ -1,0 +1,46 @@
+diff --git a/code/AssetLib/glTF2/glTF2Asset.inl b/code/AssetLib/glTF2/glTF2Asset.inl
+index 227f387..af2d6aa 100644
+--- a/code/AssetLib/glTF2/glTF2Asset.inl
++++ b/code/AssetLib/glTF2/glTF2Asset.inl
+@@ -702,7 +702,7 @@ inline bool Buffer::ReplaceData(const size_t pBufferData_Offset, const size_t pB
+     ::memcpy(&new_data[pBufferData_Offset + pReplace_Count], &mData.get()[pBufferData_Offset + pBufferData_Count], pBufferData_Offset);
+     // Apply new data
+     mData.reset(new_data, std::default_delete<uint8_t[]>());
+-    byteLength = new_data_size;
++    byteLength = capacity = new_data_size;
+ 
+     return true;
+ }
+@@ -722,7 +722,7 @@ inline bool Buffer::ReplaceData_joint(const size_t pBufferData_Offset, const siz
+     memcpy(&new_data[pBufferData_Offset + pReplace_Count], &mData.get()[pBufferData_Offset + pBufferData_Count], new_data_size - (pBufferData_Offset + pReplace_Count));
+     // Apply new data
+     mData.reset(new_data, std::default_delete<uint8_t[]>());
+-    byteLength = new_data_size;
++    byteLength = capacity = new_data_size;
+ 
+     return true;
+ }
+@@ -749,8 +749,8 @@ inline void Buffer::Grow(size_t amount) {
+         return;
+     }
+ 
+-    // Just allocate data which we need
+-    capacity = byteLength + amount;
++    // Amortize growth when exporting thousands of accessors.
++    capacity = std::max(byteLength + amount, capacity + capacity / 2);
+ 
+     uint8_t *b = new uint8_t[capacity];
+     if (nullptr != mData) {
+diff --git a/code/AssetLib/glTF2/glTF2Exporter.cpp b/code/AssetLib/glTF2/glTF2Exporter.cpp
+index f7fa9cd..3671057 100644
+--- a/code/AssetLib/glTF2/glTF2Exporter.cpp
++++ b/code/AssetLib/glTF2/glTF2Exporter.cpp
+@@ -1594,7 +1594,7 @@ void glTF2Exporter::ExportAnimations() {
+         if (anim->mName.length > 0) {
+             nameAnim = anim->mName.C_Str();
+         }
+-        Ref<Animation> animRef = mAsset->animations.Create(nameAnim);
++        Ref<Animation> animRef = mAsset->animations.Create(mAsset->FindUniqueID(nameAnim, "animation"));
+         animRef->name = nameAnim;
+ 
+         for (unsigned int channelIndex = 0; channelIndex < anim->mNumChannels; ++channelIndex) {

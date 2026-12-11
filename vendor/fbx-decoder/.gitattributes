@@ -1,0 +1,5 @@
+# Keep the generated decoder and upstream licenses byte-for-byte.
+assimpjs.js -text whitespace=cr-at-eol
+license.*.txt -text whitespace=cr-at-eol
+# Unified diffs carry whitespace in their context lines.
+*.patch -whitespace

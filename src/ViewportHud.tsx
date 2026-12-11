@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Crosshair,
+  Diamond,
   Grid2X2,
   PanelsTopLeft,
   Pause,
@@ -155,6 +156,7 @@ export function AnimationBar({
   play,
   time,
   seek,
+  keyed,
 }: {
   clips: ModelInfo["clips"];
   clip: number;
@@ -163,6 +165,7 @@ export function AnimationBar({
   play: () => void;
   time: number;
   seek: (seconds: number) => void;
+  keyed: boolean;
 }) {
   if (!shouldShowAnimationBar(clips.length)) return null;
   const currentClip = clips[clip];
@@ -206,6 +209,7 @@ export function AnimationBar({
         value={time}
         onChange={(e) => seek(+e.target.value)}
       />
+      {keyed && <span className="bone-key-status" title="所选骨骼在当前时间有关键帧" aria-label="当前骨骼关键帧"><Diamond size={10} fill="currentColor" /></span>}
       <output className="anim-time">
         {time.toFixed(2)} / {duration.toFixed(2)} s
       </output>

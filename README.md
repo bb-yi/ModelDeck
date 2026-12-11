@@ -28,12 +28,14 @@ dotnet publish desktop/ModelDeck.csproj -c Release -o artifacts/ModelDeck
 
 右上角的轴向导航可切换六个正交方向。单视图左键旋转、右键平移、滚轮缩放。四格布局保留透视、正视、右视和顶视。左栏“物体”可选中、隐藏或独显模型部件，退出独显可恢复原有可见性。顶栏“分屏 UV”打开 UV 与贴图查看器。UV 检查模式或无贴图时默认显示内置格图，也可手动切换模型贴图。选中物体会同步查看它的 UV 和关联贴图。2D 工具栏可单独调整查看方式和全局线框颜色，拖动与滚轮控制平移和缩放。
 
-右侧“属性”面板查看网格属性、材质、纹理与包围盒尺寸。在“骨骼动画”页可显示骨架、选择动作片段、拖动时间轴或调节导入的形态键。
+右侧“属性 → 材质”中，悬停材质可查看它覆盖的面，点击材质下的底色、法线等贴图可在 UV 与贴图面板预览。
+
+左侧“物体”大纲可展开骨架。选中骨骼后，右侧“动画 / 形态键”显示局部位移、旋转和缩放。启用“显示骨架”后，也可在视口点击骨骼关节。暂停并拖动时间轴定位，修改姿势后插入或更新关键帧，可删除当前时间的键或撤销。本地另存为 `.modeldeck-motion.json` 后，重新打开原模型并在同一面板读取编辑稿。编辑稿保存已写入动作的关键帧，原模型文件保持只读。
 
 ## 源码入口
 
 - [界面与快捷键](src/App.tsx)，[主题变量](src/theme.css)，[界面样式](src/style.css)
-- [模型加载](src/assets.ts)，[视口与资源释放](src/stage.ts)，[FBX 后台转换](public/fbx-worker.js)
+- [模型加载](src/assets.ts)，[视口与资源释放](src/stage.ts)，[FBX 后台转换](public/fbx-worker.js)，[解码器构建](vendor/fbx-decoder/README.md)
 - [Windows 文件与资源入口](desktop/ViewerWindow.cs)
 
 界面采用 GPT Image Playground 的主题变量，基于 shadcn/ui 的组件结构适配 Radix 和可调面板，侧栏滚动参考 Magpie。上游许可随软件放在 wwwroot/licenses。FBX 和 Draco 解码器随应用离线提供。

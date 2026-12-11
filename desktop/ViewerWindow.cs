@@ -15,6 +15,7 @@ sealed class ViewerWindow : Form
     static HashSet<string> Models => ModelAssociations.Extensions;
     readonly CancellationTokenSource shutdown = new();
     bool updatingAssociations;
+    bool savingMotion;
     static readonly HashSet<string> Resources = new(Models, StringComparer.OrdinalIgnoreCase) { ".bin", ".mtl", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".avif", ".ktx2", ".dds", ".tga" };
     string? directory;
     string scope = "";
@@ -57,7 +58,13 @@ sealed class ViewerWindow : Form
         web.WebMessageReceived += async (_, e) => {
             if (new Uri(e.Source).Host != Host) return;
             try {
-                switch (e.TryGetWebMessageAsString()) {
+                var message = e.TryGetWebMessageAsString();
+                const string savePrefix = "save-motion:";
+                if (message.StartsWith(savePrefix, StringComparison.Ordinal)) {
+                    BeginInvoke(new Action(() => SaveMotion(message[savePrefix.Length..])));
+                    return;
+                }
+                switch (message) {
                     case "window:minimize": WindowState=FormWindowState.Minimized; break;
                     case "window:maximize": WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized; break;
                     case "window:close": Close(); break;
@@ -128,6 +135,49 @@ sealed class ViewerWindow : Form
     }
 
     void Post(object payload) => view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(payload));
+
+    async void SaveMotion(string request)
+    {
+        if (IsDisposed || Disposing) return;
+        string? id = null;
+        bool acquired = false;
+        string? temporary = null;
+        try {
+            using var payload = JsonDocument.Parse(request);
+            var data = payload.RootElement;
+            id = data.GetProperty("id").GetString();
+            if (savingMotion) throw new InvalidOperationException("请先完成当前保存操作");
+            savingMotion = acquired = true;
+            const string extension = ".modeldeck-motion.json";
+            var name = Path.GetFileNameWithoutExtension(data.GetProperty("name").GetString());
+            using var dialog = new SaveFileDialog {
+                Title = "另存动画编辑稿", Filter = "ModelDeck 动画编辑稿|*" + extension,
+                FileName = name + extension, AddExtension = false, OverwritePrompt = true,
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK) {
+                Post(new { kind = "saved-motion", id, saved = false });
+                return;
+            }
+            var path = dialog.FileName;
+            if (!path.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("文件名须以 " + extension + " 结尾");
+            var text = data.GetProperty("text").GetString() ?? throw new IOException("编辑稿为空");
+            temporary = Path.Combine(Path.GetDirectoryName(path)!, ".modeldeck-" + Guid.NewGuid().ToString("N") + ".tmp");
+            await File.WriteAllTextAsync(temporary, text, shutdown.Token);
+            File.Move(temporary, path, true);
+            temporary = null;
+            if (!IsDisposed) Post(new { kind = "saved-motion", id, saved = true });
+        } catch (Exception ex) {
+            if (!IsDisposed) Post(new { kind = "saved-motion", id, message = ex.Message });
+        } finally {
+            if (acquired) savingMotion = false;
+            if (temporary != null) {
+                try { File.Delete(temporary); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
 
     async void PickModel(bool folder)
     {

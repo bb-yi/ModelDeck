@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import type { ModelInfo } from "./inspect";
+import { RigTree } from "./RigTree";
 import type { Library } from "./assets";
 import { fileType } from "./library";
 import {
@@ -33,6 +34,8 @@ export function Sidebar({
   stats,
   activeObject,
   selectObject,
+  selectedBone,
+  selectBone,
   hoveredObject,
   setHoveredObject,
   hidden,
@@ -66,6 +69,8 @@ export function Sidebar({
   stats: ModelInfo | null;
   activeObject: string;
   selectObject: (uuid: string) => void;
+  selectedBone: string;
+  selectBone: (id: string) => void;
   hoveredObject: string;
   setHoveredObject: (uuid: string) => void;
   hidden: string[];
@@ -122,19 +127,20 @@ export function Sidebar({
         <div
           className="object-list"
           onPointerLeave={() => setHoveredObject("")}
+          onScroll={() => setHoveredObject("")}
         >
           {stats?.parts.length ? (
             <>
               <div
                 className={
                   "object-row object-all " +
-                  (!activeObject && !solo ? "selected" : "")
+                  (!activeObject && !selectedBone && !solo ? "selected" : "")
                 }
                 onPointerEnter={() => setHoveredObject("")}
               >
                 <button
                   title="查看全部物体"
-                  aria-pressed={!activeObject && !solo}
+                  aria-pressed={!activeObject && !selectedBone && !solo}
                   onClick={() => {
                     setHoveredObject("");
                     selectObject("");
@@ -207,8 +213,13 @@ export function Sidebar({
                 );
               })}
             </>
-          ) : (
+          ) : !stats?.rig.roots.length && (
             <p className="quiet">当前没有可查看的物体</p>
+          )}
+          {!!stats?.rig.roots.length && (
+            <div onPointerEnter={() => setHoveredObject("")}>
+              <RigTree key={stats.rig.roots[0].id} rig={stats.rig} selected={selectedBone} select={selectBone} />
+            </div>
           )}
         </div>
       ) : (

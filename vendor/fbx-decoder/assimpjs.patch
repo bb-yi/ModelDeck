@@ -1,0 +1,13 @@
+diff --git a/assimpjs/src/filelist.cpp b/assimpjs/src/filelist.cpp
+index 742ef8f..c2f869d 100644
+--- a/assimpjs/src/filelist.cpp
++++ b/assimpjs/src/filelist.cpp
+@@ -82,7 +82,7 @@ const File* FileList::GetFile (const std::string& path) const
+ 
+ void FileList::AddFileEmscripten (const std::string& path, const emscripten::val& content)
+ {
+-	Buffer contentArr = emscripten::vecFromJSArray<std::uint8_t> (content);
++	Buffer contentArr = emscripten::convertJSArrayToNumberVector<std::uint8_t> (content);
+ 	AddFile (path, contentArr);
+ }
+ 

@@ -2,13 +2,20 @@ import * as T from "three";
 
 const highlightVertexShader = /* glsl */ `
 #include <common>
+#include <uv_pars_vertex>
+#include <color_pars_vertex>
 #include <morphtarget_pars_vertex>
 #include <skinning_pars_vertex>
+#include <displacementmap_pars_vertex>
 
 varying vec3 vViewNormal;
 varying vec3 vViewDir;
 
 void main() {
+  #include <uv_vertex>
+  #include <morphinstance_vertex>
+  #include <color_vertex>
+  #include <morphcolor_vertex>
   #include <beginnormal_vertex>
   #include <morphnormal_vertex>
   #include <skinbase_vertex>
@@ -18,6 +25,7 @@ void main() {
   #include <begin_vertex>
   #include <morphtarget_vertex>
   #include <skinning_vertex>
+  #include <displacementmap_vertex>
   #include <project_vertex>
 
   vViewNormal = normalize(transformedNormal);
@@ -26,22 +34,37 @@ void main() {
 `;
 
 const highlightFragmentShader = /* glsl */ `
+#include <common>
+#include <uv_pars_fragment>
+#include <color_pars_fragment>
+#include <map_pars_fragment>
+#include <alphamap_pars_fragment>
+#include <alphatest_pars_fragment>
+#include <alphahash_pars_fragment>
+
 uniform vec3 uFillColor;
 uniform vec3 uRimColor;
 uniform float uFillOpacity;
 uniform float uRimOpacity;
 uniform float uRimPower;
+uniform float surfaceOpacity;
 
 varying vec3 vViewNormal;
 varying vec3 vViewDir;
 
 void main() {
+  vec4 diffuseColor = vec4(1.0, 1.0, 1.0, surfaceOpacity);
+  #include <map_fragment>
+  #include <color_fragment>
+  #include <alphamap_fragment>
+  #include <alphatest_fragment>
+  #include <alphahash_fragment>
   vec3 n = normalize(gl_FrontFacing ? vViewNormal : -vViewNormal);
   vec3 v = normalize(vViewDir);
   float fresnel = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), uRimPower);
   vec3 col = mix(uFillColor, uRimColor, fresnel);
   float alpha = clamp(uFillOpacity + fresnel * uRimOpacity, 0.0, 0.96);
-  gl_FragColor = vec4(col, alpha);
+  gl_FragColor = vec4(col, alpha * clamp(diffuseColor.a, 0.0, 1.0));
 }
 `;
 
@@ -59,6 +82,7 @@ function createHighlightMaterial(
       uFillOpacity: { value: fillOpacity },
       uRimOpacity: { value: rimOpacity },
       uRimPower: { value: rimPower },
+      surfaceOpacity: { value: 1 },
     },
     vertexShader: highlightVertexShader,
     fragmentShader: highlightFragmentShader,
@@ -115,6 +139,46 @@ export class HoverHighlightManager {
     2.2,
   );
   private overlays = new Map<T.Mesh, T.Mesh>();
+  private hiddenMaterial = new T.Material();
+  private surfaceHighlights = new Map<T.Material, T.ShaderMaterial>();
+
+  constructor() {
+    this.hiddenMaterial.visible = false;
+  }
+
+  private surfaceHighlight(source: T.Material) {
+    if (!source.visible) return this.hiddenMaterial;
+    let overlay = this.surfaceHighlights.get(source);
+    if (!overlay) {
+      const surface: T.Material & Partial<Pick<T.MeshDepthMaterial,
+        'map' | 'alphaMap' | 'displacementMap' | 'displacementScale' | 'displacementBias'
+      >> = source;
+      const usesAlpha = source.transparent || source.alphaTest > 0 || source.alphaHash;
+      const map = usesAlpha ? surface.map : undefined;
+      const alphaMap = usesAlpha ? surface.alphaMap : undefined;
+      const displacementMap = surface.displacementMap;
+      overlay = Object.assign(this.hoverMaterial.clone(), { map, alphaMap, displacementMap });
+      overlay.alphaTest = source.alphaTest;
+      overlay.alphaHash = source.alphaHash;
+      overlay.vertexColors = usesAlpha && source.vertexColors;
+      overlay.uniforms.surfaceOpacity.value = usesAlpha ? source.opacity : 1;
+      overlay.uniforms.alphaTest = { value: source.alphaTest };
+      for (const [name, texture] of Object.entries({ map, alphaMap, displacementMap })) {
+        if (!texture) continue;
+        if (texture.matrixAutoUpdate) texture.updateMatrix();
+        overlay.uniforms[name] = { value: texture };
+        overlay.uniforms[`${name}Transform`] = { value: texture.matrix };
+      }
+      overlay.uniforms.displacementScale = { value: surface.displacementScale ?? 1 };
+      overlay.uniforms.displacementBias = { value: surface.displacementBias ?? 0 };
+      this.surfaceHighlights.set(source, overlay);
+    }
+    if (overlay.side !== source.side) {
+      overlay.side = source.side;
+      overlay.needsUpdate = true;
+    }
+    return overlay;
+  }
 
   setBackfaceCulling(enabled: boolean) {
     for (const material of [this.hoverMaterial, this.selectedMaterial]) {
@@ -124,33 +188,45 @@ export class HoverHighlightManager {
   }
 
   sync(
-    meshes: Iterable<T.Mesh>,
+    originals: ReadonlyMap<T.Mesh, T.Material | T.Material[]>,
     hoveredUuid: string,
     selectedUuid: string,
+    materialId: string,
   ) {
-    for (const mesh of meshes) {
+    for (const [mesh, original] of originals) {
       const isHovered = Boolean(hoveredUuid && mesh.uuid === hoveredUuid);
       const isSelected = Boolean(selectedUuid && mesh.uuid === selectedUuid);
-      const active = (isHovered || isSelected) && mesh.layers.isEnabled(0);
-
+      let material: T.Material | T.Material[] | undefined;
+      if (mesh.visible && mesh.layers.isEnabled(0)) {
+        if (!materialId && (isHovered || isSelected)) {
+          material = isHovered ? this.hoverMaterial : this.selectedMaterial;
+        } else if (materialId && Array.isArray(original)) {
+          const slots = original.map((source, index) => {
+            const displayed = Array.isArray(mesh.material) ? mesh.material[index] : mesh.material;
+            return source.uuid === materialId && displayed
+              ? this.surfaceHighlight(displayed)
+              : this.hiddenMaterial;
+          });
+          if (mesh.geometry.groups.some(({ materialIndex = 0 }) => slots[materialIndex]?.visible)) {
+            material = slots;
+          }
+        } else if (!Array.isArray(original) && original.uuid === materialId) {
+          const displayed = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+          if (displayed?.visible) material = this.surfaceHighlight(displayed);
+        }
+      }
       let overlay = this.overlays.get(mesh);
-      if (active && !overlay) {
-        overlay = createOverlayMesh(
-          mesh,
-          isHovered ? this.hoverMaterial : this.selectedMaterial,
-        );
+      if (material && !overlay) {
+        overlay = createOverlayMesh(mesh, this.hoverMaterial);
         this.overlays.set(mesh, overlay);
       }
-
       if (overlay) {
-        overlay.visible = active;
+        overlay.visible = !!material;
         overlay.layers.mask = mesh.layers.mask;
         overlay.morphTargetInfluences = mesh.morphTargetInfluences;
-        if (active) {
-          overlay.material = isHovered
-            ? this.hoverMaterial
-            : this.selectedMaterial;
-          overlay.renderOrder = isHovered ? 4 : 2;
+        if (material) {
+          overlay.material = material;
+          overlay.renderOrder = materialId || isHovered ? 4 : 2;
         }
       }
     }
@@ -161,11 +237,14 @@ export class HoverHighlightManager {
       overlay.removeFromParent();
     }
     this.overlays.clear();
+    for (const material of this.surfaceHighlights.values()) material.dispose();
+    this.surfaceHighlights.clear();
   }
 
   dispose() {
     this.clear();
     this.hoverMaterial.dispose();
     this.selectedMaterial.dispose();
+    this.hiddenMaterial.dispose();
   }
 }

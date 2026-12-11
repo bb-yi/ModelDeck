@@ -85,10 +85,12 @@ export default function App() {
     [clip, setClip] = useState(0),
     [playing, setPlaying] = useState(false),
     [time, setTime] = useState(0),
+    [, setPoseRevision] = useState(0),
     [bones, setBones] = useState(false),
+    [selectedBone, setSelectedBone] = useState(""),
     [strength, setStrength] = useState(0.65),
     [objects, setObjects] = useState(false),
-    [activeObject, selectObject] = useState(""),
+    [activeObject, setActiveObject] = useState(""),
     [hoveredObject, setHoveredObject] = useState(""),
     [solo, setSolo] = useState(""),
     [attributeConfig, setAttributeConfig] = useState<AttributeConfig>(
@@ -185,6 +187,33 @@ export default function App() {
     search = useRef<HTMLInputElement>(null),
     host = useRef<HTMLDivElement>(null),
     stage = useRef<Stage | null>(null);
+  const pendingSave = useRef<{ id: string; resolve: (saved: boolean) => void; reject: (error: Error) => void }>(null);
+  const saveMotion = (text: string, name: string) => new Promise<boolean>((resolve, reject) => {
+    if (!bridge || pendingSave.current) {
+      reject(new Error("请在 ModelDeck 窗口完成当前保存操作"));
+      return;
+    }
+    const id = crypto.randomUUID();
+    pendingSave.current = { id, resolve, reject };
+    bridge.postMessage("save-motion:" + JSON.stringify({ id, text, name }));
+  });
+  const selectObject = (uuid: string) => {
+    setActiveObject(uuid);
+    setSelectedBone("");
+    stage.current?.selectBone("");
+  };
+  const selectBone = useCallback((id: string) => {
+    setActiveObject("");
+    setSelectedBone(id);
+    setHoveredObject("");
+    setObjects(true);
+    if (innerWidth > 680) setCollapsed(false);
+    setInspecting(true);
+    setTab("rig");
+    setBones(true);
+    stage.current?.setBones(true);
+    stage.current?.selectBone(id);
+  }, []);
   const appearance = useRef({ mode, grid });
   appearance.current = { mode, grid };
   const files = useMemo(
@@ -239,6 +268,14 @@ export default function App() {
         setAssociation({ text: data.text, busy: data.busy });
         return;
       }
+      if (data.kind === "saved-motion") {
+        const save = pendingSave.current;
+        if (!save || save.id !== data.id) return;
+        pendingSave.current = null;
+        if (data.message) save.reject(new Error(data.message));
+        else save.resolve(data.saved);
+        return;
+      }
       if (data.kind === "library") {
         const library: Library = data;
         setLib(library);
@@ -260,6 +297,7 @@ export default function App() {
     try {
       stage.current = new Stage(host.current!);
       stage.current.onTime = setTime;
+      stage.current.onBonePicked = selectBone;
     } catch (e) {
       setGpuError("三维视口初始化失败 · " + String(e));
     }
@@ -267,7 +305,7 @@ export default function App() {
       stage.current?.dispose();
       stage.current = null;
     };
-  }, []);
+  }, [selectBone]);
   useEffect(() => {
     stage.current?.setAppearance(mode);
     localStorage.setItem("mode", mode);
@@ -301,7 +339,8 @@ export default function App() {
     setClip(0);
     setBones(false);
     setHidden([]);
-    selectObject("");
+    setActiveObject("");
+    setSelectedBone("");
     setHoveredObject("");
     setSolo("");
     setAttributeConfig((current) => ({
@@ -413,11 +452,21 @@ export default function App() {
   }, [selected, query]);
   const folderName =
     lib?.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? lib?.folder;
-  const seek = (v: number) => {
+  const pause = () => {
     stage.current?.play(false);
     setPlaying(false);
+  };
+  const seek = (v: number) => {
+    pause();
     stage.current?.seek(v);
   };
+  const changeClip = (index: number) => {
+    setClip(index);
+    stage.current?.selectClip(index);
+    setPlaying(false);
+    setTime(0);
+  };
+  const refreshPose = useCallback(() => setPoseRevision((value) => value + 1), []);
   const play = () => {
     stage.current?.play(!playing);
     setPlaying(!playing);
@@ -587,6 +636,8 @@ export default function App() {
               stats={stats}
               activeObject={activeObject}
               selectObject={selectObject}
+              selectedBone={selectedBone}
+              selectBone={selectBone}
               hoveredObject={hoveredObject}
               setHoveredObject={setHoveredObject}
               hidden={hidden}
@@ -741,16 +792,12 @@ export default function App() {
                 <AnimationBar
                   clips={stats.clips}
                   clip={clip}
-                  setClip={(i) => {
-                    setClip(i);
-                    stage.current?.selectClip(i);
-                    setPlaying(false);
-                    setTime(0);
-                  }}
+                  setClip={changeClip}
                   playing={playing}
                   play={play}
                   time={time}
                   seek={seek}
+                  keyed={Boolean(selectedBone && stage.current?.boneAnimation?.hasKey(selectedBone))}
                 />
               )}
             </section>
@@ -879,7 +926,7 @@ export default function App() {
           {inspecting && (
             <Inspector
               info={stats}
-              modelName={file?.name}
+              file={file}
               stage={stage.current}
               tab={tab}
               setTab={setTab}
@@ -916,21 +963,18 @@ export default function App() {
               setView={camera}
               multi={multi}
               clip={clip}
-              setClip={(i) => {
-                setClip(i);
-                stage.current?.selectClip(i);
-                setPlaying(false);
-                setTime(0);
-              }}
+              setClip={changeClip}
               bones={bones}
               setBones={(v) => {
                 stage.current?.setBones(v);
                 setBones(v);
               }}
-              pause={() => {
-                stage.current?.play(false);
-                setPlaying(false);
-              }}
+              selectedBone={selectedBone}
+              playing={playing}
+              time={time}
+              refreshPose={refreshPose}
+              saveMotion={saveMotion}
+              pause={pause}
             />
           )}
         </div>
