@@ -6,7 +6,10 @@ internal static class Program
     static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        const string flag = "--ufbx";
-        Application.Run(new ViewerWindow(args.FirstOrDefault(arg => arg != flag), args.Contains(flag)));
+        const string legacyFlag = "--assimp";
+        const string fastFlag = "--ufbx";
+        Application.Run(new ViewerWindow(
+            args.FirstOrDefault(arg => arg != legacyFlag && arg != fastFlag),
+            !args.Contains(legacyFlag)));
     }
 }

@@ -25,7 +25,9 @@ export interface Library {
 }
 export type { Appearance } from './matcap';
 export type Phase = (message: string) => void;
-export const useUfbx = new URLSearchParams(location.search).get('fbx') === 'ufbx';
+// ufbx avoids the multi-second Assimp-to-GLB conversion for animation-heavy FBX.
+// Keep an explicit query override for files that need the legacy importer.
+export const useUfbx = new URLSearchParams(location.search).get('fbx') !== 'assimp';
 const draco = new DRACOLoader().setDecoderPath('/decoders/draco/');
 
 const pendingWrites = new Map<string, Promise<void>>();
@@ -141,7 +143,9 @@ export async function loadAsset(
       return asset;
     } catch (error) {
       signal.throwIfAborted();
-      throw new Error(`ufbx · ${error instanceof Error ? error.message : String(error)}`);
+      // Keep the broad FBX support of the legacy importer for files outside ufbx's
+      // supported feature set. The fast path remains the default for common rigs.
+      phase('兼容导入器 · 正在读取 FBX');
     }
   }
   let object: T.Object3D;

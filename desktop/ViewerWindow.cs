@@ -27,7 +27,7 @@ sealed class ViewerWindow : Form
     {
         this.initialPath = initialPath;
         this.directFbx = directFbx;
-        Text = directFbx ? "ModelDeck · ufbx 实验导入" : "ModelDeck · 模型查看器";
+        Text = "ModelDeck · 模型查看器";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         FormBorderStyle = FormBorderStyle.Sizable;
         ClientSize = new Size(1240, 780);
@@ -84,7 +84,7 @@ sealed class ViewerWindow : Form
                 }
             } catch (Exception ex) { Post(new { kind = "error", message = ex.Message }); }
         };
-        view.Source = new Uri($"https://{Host}/index.html" + (directFbx ? "?fbx=ufbx" : ""));
+        view.Source = new Uri($"https://{Host}/index.html" + (directFbx ? "?fbx=ufbx" : "?fbx=assimp"));
     }
 
     [DllImport("user32.dll")]

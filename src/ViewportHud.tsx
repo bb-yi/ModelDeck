@@ -134,7 +134,7 @@ export function ViewportOverlayHud({
               : stats.triangles.toLocaleString() + " 三角面"
             : phase}
         </span>
-        {directFbx && <span className="geometry">ufbx 实验导入</span>}
+        {directFbx && <span className="geometry">ufbx 快速导入</span>}
         {!!(missing.length || warnings.length) && (
           <button className="warning" onClick={() => setDetail(!detail)}>
             <AlertTriangle size={12} />
