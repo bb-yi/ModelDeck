@@ -1,0 +1,2 @@
+# Keep the Emscripten-generated runtime byte-for-byte.
+public/ufbx.js -text -whitespace

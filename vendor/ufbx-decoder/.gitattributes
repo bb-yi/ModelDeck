@@ -1,0 +1,4 @@
+# Keep the pinned upstream files byte-for-byte.
+ufbx.c -text whitespace=cr-at-eol
+ufbx.h -text whitespace=cr-at-eol
+LICENSE -text whitespace=cr-at-eol

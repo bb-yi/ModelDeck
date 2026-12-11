@@ -10,7 +10,7 @@ type Pose = { position: Tuple; quaternion: [number, number, number, number]; sca
 type Source = Pick<ModelFile, 'name' | 'size' | 'revision'>;
 type DraftChannel = { path: string; name: string; property: Property; keyframes: { times: number[]; values: number[] } | null };
 type DraftClip = { index: number; name: string; channels: DraftChannel[] };
-type MotionDraft = { format: 'ModelDeck motion'; version: 1; source: Source; clips: DraftClip[] };
+type MotionDraft = { format: 'ModelDeck motion'; version: 1; source: Source; clips: DraftClip[]; basis?: string };
 type Changes = Map<RigBone, Map<Property, T.KeyframeTrack | null>>;
 type Preview = { before: Pose; pose: Pose };
 type State = { time: number; changes?: Changes; previews: Map<RigBone, Preview>; gesture?: object };
@@ -292,7 +292,7 @@ export class BoneAnimation {
         keyframes: track && { times: Array.from(track.times), values: Array.from(track.values) },
       }))),
     }));
-    const draft: MotionDraft = { format: 'ModelDeck motion', version: 1, source, clips };
+    const draft: MotionDraft = { format: 'ModelDeck motion', version: 1, source, clips, basis: this.model.userData.motionBasis };
     return JSON.stringify(draft);
   }
 
@@ -303,6 +303,7 @@ export class BoneAnimation {
     if (!draft || draft.format !== 'ModelDeck motion' || draft.version !== 1 ||
       draft.source?.name !== source.name || draft.source?.size !== source.size ||
       draft.source?.revision !== source.revision || !Array.isArray(draft.clips)) throw invalid();
+    if (draft.basis !== this.model.userData.motionBasis) throw new Error('编辑稿需要使用保存时的 FBX 导入器打开');
     const changes = new Map<number, Changes>();
     const bones = new Map([...this.rig.bones.values()].map((bone) => [bone.path, bone]));
     for (const record of draft.clips) {

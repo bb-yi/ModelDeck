@@ -28,6 +28,7 @@ for (const file of [
   );
 }
 await cp('licenses', 'dist/licenses', { recursive: true });
+await copyFile('vendor/ufbx-decoder/LICENSE', 'dist/licenses/ufbx.txt');
 const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
 const notices = [];
 for (const [folder, entry] of Object.entries(lock.packages)) {

@@ -107,3 +107,24 @@ test('drafts apply to a fresh import of the same model by bone path and clip, wi
   assert.equal(reloaded.other.position.x, 3);
   assert.equal(reloaded.hand.scale.y, 1);
 });
+
+test('motion drafts require the same transform basis even when bone paths and clip names match', () => {
+  const reference = fixture();
+  const direct = fixture();
+  direct.root.userData.motionBasis = 'ufbx-1';
+  const identity = { name: 'dance.fbx', size: 31, revision: '12345' };
+  const assimp = new BoneAnimation(reference.root, inspectRig(reference.root));
+  const ufbx = new BoneAnimation(direct.root, inspectRig(direct.root));
+  ufbx.seek(1);
+  ufbx.setComponent(direct.hand.uuid, 'position', 0, 8);
+  ufbx.setKey(direct.hand.uuid);
+  const draft = ufbx.save(identity);
+  assert.throws(() => assimp.load(draft, identity), /导入器/);
+  assert.throws(() => ufbx.load(assimp.save(identity), identity), /导入器/);
+  const reopened = fixture();
+  reopened.root.userData.motionBasis = 'ufbx-1';
+  const editor = new BoneAnimation(reopened.root, inspectRig(reopened.root));
+  editor.load(draft, identity);
+  editor.seek(1);
+  assert.equal(reopened.hand.position.x, 8);
+});

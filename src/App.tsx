@@ -27,7 +27,7 @@ import { type Lighting } from "./LightControls";
 import type { ModelInfo } from "./inspect";
 import { surfaceNames } from "./matcap";
 import { browse, fileType, sortedModels } from "./library";
-import { loadAsset, type Appearance, type Library } from "./assets";
+import { loadAsset, useUfbx, type Appearance, type Library } from "./assets";
 import {
   Stage,
   disposeModel,
@@ -161,6 +161,7 @@ export default function App() {
   const [phase, setPhase] = useState(""),
     [error, setError] = useState(""),
     [missing, setMissing] = useState<string[]>([]),
+    [warnings, setWarnings] = useState<string[]>([]),
     [detail, setDetail] = useState(false);
   const [stats, setStats] = useState<ModelInfo | null>(null);
   const uvLayers = stats?.uvLayers ?? [];
@@ -232,6 +233,7 @@ export default function App() {
     [lib, selected],
   );
   const index = files.indexOf(selected);
+  const directFbx = Boolean(useUfbx && file && fileType(file.name) === "fbx");
   const topOrigin = Boolean(file && ["fbx", "glb", "gltf"].includes(fileType(file.name)));
   const flip = useCallback(
     (delta: number) => {
@@ -352,6 +354,7 @@ export default function App() {
     setImagePanel(initialImagePanel);
     setStats(null);
     setMissing([]);
+    setWarnings([]);
     setDetail(false);
     setPhase("");
     scene?.clear();
@@ -359,7 +362,7 @@ export default function App() {
     loadAsset(lib, file, request.signal, (m) => {
       if (!request.signal.aborted) setPhase(m);
     })
-      .then(({ object, missing }) => {
+      .then(({ object, missing, warnings }) => {
         if (request.signal.aborted) {
           disposeModel(object);
           return;
@@ -368,6 +371,7 @@ export default function App() {
           scene.show(object, appearance.current.mode, appearance.current.grid, topOrigin),
         );
         setMissing(missing);
+        setWarnings(warnings);
         setPhase("");
       })
       .catch((e) => {
@@ -730,6 +734,8 @@ export default function App() {
                     multi={multi}
                     grid={grid}
                     missing={missing}
+                    warnings={warnings}
+                    directFbx={directFbx}
                     detail={detail}
                     setDetail={setDetail}
                     camera={camera}

@@ -37,5 +37,6 @@ dotnet publish desktop/ModelDeck.csproj -c Release -o artifacts/ModelDeck
 - [界面与快捷键](src/App.tsx)，[主题变量](src/theme.css)，[界面样式](src/style.css)
 - [模型加载](src/assets.ts)，[视口与资源释放](src/stage.ts)，[FBX 后台转换](public/fbx-worker.js)，[解码器构建](vendor/fbx-decoder/README.md)
 - [Windows 文件与资源入口](desktop/ViewerWindow.cs)
+- [ufbx 实验候选构建与打开方式](vendor/ufbx-decoder/README.md)
 
 界面采用 GPT Image Playground 的主题变量，基于 shadcn/ui 的组件结构适配 Radix 和可调面板，侧栏滚动参考 Magpie。上游许可随软件放在 wwwroot/licenses。FBX 和 Draco 解码器随应用离线提供。

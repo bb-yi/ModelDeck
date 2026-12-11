@@ -21,11 +21,13 @@ sealed class ViewerWindow : Form
     string scope = "";
     int openVersion;
     readonly string? initialPath;
+    readonly bool directFbx;
 
-    public ViewerWindow(string? initialPath)
+    public ViewerWindow(string? initialPath, bool directFbx = false)
     {
         this.initialPath = initialPath;
-        Text = "ModelDeck · 模型查看器";
+        this.directFbx = directFbx;
+        Text = directFbx ? "ModelDeck · ufbx 实验导入" : "ModelDeck · 模型查看器";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         FormBorderStyle = FormBorderStyle.Sizable;
         ClientSize = new Size(1240, 780);
@@ -40,7 +42,7 @@ sealed class ViewerWindow : Form
 
     async Task StartAsync()
     {
-        var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ModelDeck", "WebView2");
+        var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ModelDeck", directFbx ? "WebView2-ufbx" : "WebView2");
         var environment = await CoreWebView2Environment.CreateAsync(null, profile);
         await view.EnsureCoreWebView2Async(environment);
         var web = view.CoreWebView2;
@@ -82,7 +84,7 @@ sealed class ViewerWindow : Form
                 }
             } catch (Exception ex) { Post(new { kind = "error", message = ex.Message }); }
         };
-        view.Source = new Uri($"https://{Host}/index.html");
+        view.Source = new Uri($"https://{Host}/index.html" + (directFbx ? "?fbx=ufbx" : ""));
     }
 
     [DllImport("user32.dll")]

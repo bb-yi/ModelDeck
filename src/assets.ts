@@ -10,6 +10,7 @@ import {
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { fileType, relativeAssetUrl } from './library';
+import { buildUfbxAsset } from './ufbx';
 
 export interface ModelFile {
   name: string;
@@ -24,9 +25,46 @@ export interface Library {
 }
 export type { Appearance } from './matcap';
 export type Phase = (message: string) => void;
+export const useUfbx = new URLSearchParams(location.search).get('fbx') === 'ufbx';
 const draco = new DRACOLoader().setDecoderPath('/decoders/draco/');
 
 const pendingWrites = new Map<string, Promise<void>>();
+type WorkerMessage = { phase?: string; error?: string; bytes?: ArrayBuffer };
+
+function readFbxWorker(url: string, file: ModelFile, signal: AbortSignal, phase: Phase, direct: boolean) {
+  signal.throwIfAborted();
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    const worker = direct ? new Worker('/ufbx-worker.js', { type: 'module' }) : new Worker('/fbx-worker.js');
+    const finish = () => {
+      worker.terminate();
+      signal.removeEventListener('abort', abort);
+    };
+    const abort = () => {
+      finish();
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    worker.onerror = (e) => {
+      finish();
+      reject(new Error(e.message || 'FBX 解码器启动失败'));
+    };
+    worker.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
+      if (data.phase) {
+        phase(data.phase);
+        return;
+      }
+      finish();
+      if (data.bytes) resolve(data.bytes);
+      else reject(new Error(data.error || 'FBX 解码器未返回场景'));
+    };
+    worker.postMessage({ url, name: file.name });
+  });
+}
+
+// The prototype only retains the most recent decoded scene for this page. The key
+// is also checked by the normal revision metadata that drives the Assimp cache.
+let recentUfbx: { key: string; bytes: ArrayBuffer } | undefined;
+
 // Bump when the converter changes the scene representation.
 const fbxCacheVersion = 'assimp-5.2-modeldeck-1';
 async function convertFbx(
@@ -42,32 +80,7 @@ async function convertFbx(
   signal.throwIfAborted();
   if (cached) return cached.arrayBuffer();
   phase('正在读取 FBX');
-  const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
-    const worker = new Worker('/fbx-worker.js');
-    const abort = () => {
-      worker.terminate();
-      reject(new DOMException('Aborted', 'AbortError'));
-    };
-    const finish = () => {
-      worker.terminate();
-      signal.removeEventListener('abort', abort);
-    };
-    signal.addEventListener('abort', abort, { once: true });
-    worker.onerror = (e) => {
-      finish();
-      reject(new Error(e.message));
-    };
-    worker.onmessage = ({ data }) => {
-      if (data.phase) {
-        phase(data.phase);
-        return;
-      }
-      finish();
-      if (data.error) reject(new Error(data.error));
-      else resolve(data.bytes);
-    };
-    worker.postMessage({ url, name: file.name });
-  });
+  const bytes = await readFbxWorker(url, file, signal, phase, false);
   if (cache) {
     const write = (async () => {
       await cache.put(key, new Response(bytes));
@@ -115,6 +128,22 @@ export async function loadAsset(
   };
   const ext = fileType(file.name);
   phase('正在读取模型');
+  if (ext === 'fbx' && useUfbx) {
+    const key = `${url}?revision=${file.revision}&size=${file.size}`;
+    phase('ufbx · 正在读取 FBX');
+    try {
+      const bytes = recentUfbx?.key === key ? recentUfbx.bytes : await readFbxWorker(url, file, signal, phase, true);
+      signal.throwIfAborted();
+      phase('ufbx · 正在准备场景与材质');
+      const asset = await buildUfbxAsset(bytes, base, signal);
+      signal.throwIfAborted();
+      recentUfbx = { key, bytes };
+      return asset;
+    } catch (error) {
+      signal.throwIfAborted();
+      throw new Error(`ufbx · ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   let object: T.Object3D;
   if (['gltf', 'glb', 'fbx'].includes(ext)) {
     const bytes =
@@ -198,5 +227,5 @@ export async function loadAsset(
       );
     }
   }
-  return { object, missing: [...missing] };
+  return { object, missing: [...missing], warnings: [] as string[] };
 }

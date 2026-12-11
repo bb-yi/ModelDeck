@@ -61,6 +61,8 @@ export function ViewportOverlayHud({
   multi,
   grid,
   missing,
+  warnings,
+  directFbx,
   detail,
   setDetail,
   camera,
@@ -74,6 +76,8 @@ export function ViewportOverlayHud({
   multi: boolean;
   grid: boolean;
   missing: string[];
+  warnings: string[];
+  directFbx: boolean;
   detail: boolean;
   setDetail: (v: boolean) => void;
   camera: (v: CameraView) => void;
@@ -130,17 +134,19 @@ export function ViewportOverlayHud({
               : stats.triangles.toLocaleString() + " 三角面"
             : phase}
         </span>
-        {!!missing.length && (
+        {directFbx && <span className="geometry">ufbx 实验导入</span>}
+        {!!(missing.length || warnings.length) && (
           <button className="warning" onClick={() => setDetail(!detail)}>
             <AlertTriangle size={12} />
-            缺少 {missing.length} 项资源
+            {warnings.length ? `${warnings.length + missing.length} 项导入提示` : `缺少 ${missing.length} 项资源`}
           </button>
         )}
         {detail && (
           <div className="missing">
             {missing.map((m) => (
-              <div key={m}>{m}</div>
+              <div key={m}>{warnings.length ? `缺少资源 · ${m}` : m}</div>
             ))}
+            {warnings.map((m) => <div key={m}>{m}</div>)}
           </div>
         )}
       </div>
