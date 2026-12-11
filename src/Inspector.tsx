@@ -72,6 +72,8 @@ export function Inspector({
   bones,
   setBones,
   selectedBone,
+  boneTransformMode,
+  setBoneTransformMode,
   playing,
   time,
   refreshPose,
@@ -117,6 +119,8 @@ export function Inspector({
   bones: boolean;
   setBones: (value: boolean) => void;
   selectedBone: string;
+  boneTransformMode: 'translate' | 'rotate';
+  setBoneTransformMode: (mode: 'translate' | 'rotate') => void;
   playing: boolean;
   time: number;
   refreshPose: () => void;
@@ -513,7 +517,8 @@ export function Inspector({
                       </label>
                     </section>
                     {file && stage && <BoneControls key={info.rig.roots[0].id} rig={info.rig} selected={selectedBone}
-                      file={file} stage={stage} playing={playing} time={time} pause={pause} save={saveMotion} refresh={refreshPose} />}
+                      file={file} stage={stage} playing={playing} time={time} pause={pause} save={saveMotion} refresh={refreshPose}
+                      transformMode={boneTransformMode} setTransformMode={setBoneTransformMode} />}
                   </>
                 )}
                 {info.morphGroups.length > 0 && info.clips.length === 0 && (

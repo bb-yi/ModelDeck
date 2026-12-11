@@ -83,6 +83,7 @@ export class BoneAnimation {
   private changes = new Map<number, Changes>();
   private history = new Map<number, State[]>();
   private previews = new Map<RigBone, Preview>();
+  private transform?: { bone: RigBone; before: Pose };
   private bindings = new Map<number, Map<RigBone, Map<Property, T.KeyframeTrack>>>();
 
   constructor(model: T.Object3D, rig: Rig) {
@@ -192,6 +193,26 @@ export class BoneAnimation {
   hasPreview(id: string) {
     const bone = this.rig.bones.get(id);
     return !!bone && this.previews.has(bone);
+  }
+
+  beginTransform(id: string) {
+    const bone = this.rig.bones.get(id);
+    if (bone) this.transform = { bone, before: snapshot(bone.node) };
+  }
+
+  endTransform() {
+    if (!this.transform) return;
+    const { bone, before } = this.transform;
+    this.transform = undefined;
+    const pose = snapshot(bone.node);
+    const same = (left: number[], right: number[]) => left.every((value, index) => Math.abs(value - right[index]) < 1e-9);
+    if (same(before.position, pose.position) && same(before.scale, pose.scale) &&
+      (same(before.quaternion, pose.quaternion) || same(before.quaternion, pose.quaternion.map((value) => -value)))) {
+      apply(bone.node, before);
+      return;
+    }
+    this.remember();
+    this.previews.set(bone, { before: this.previews.get(bone)?.before ?? before, pose });
   }
 
   private remember(gesture?: object) {

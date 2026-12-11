@@ -87,6 +87,33 @@
   font-size: 11px;
 }
 
+.bone-transform-tools {
+  display: flex;
+  gap: 4px;
+  margin: -2px 0 8px;
+}
+
+.bone-transform-tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: hsl(var(--muted-foreground));
+  font-size: 10px;
+}
+
+.bone-transform-tools button.active {
+  border-color: hsl(var(--primary) / 0.45);
+  background: hsl(var(--primary) / 0.14);
+  color: hsl(var(--primary));
+}
+
+.bone-transform-tools button:disabled {
+  opacity: 0.42;
+}
+
 .bone-field {
   margin-bottom: 7px;
 }

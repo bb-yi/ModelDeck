@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Bone, Diamond, FolderOpen, RotateCcw, Save, Undo2 } from 'lucide-react';
+import { Bone, Diamond, FolderOpen, Move3D, Rotate3D, RotateCcw, Save, Undo2 } from 'lucide-react';
 import type { BoneField } from './boneAnimation';
 import type { ModelFile } from './assets';
 import type { Rig } from './rig';
@@ -35,7 +35,7 @@ function ComponentInput({ label, value, step, disabled, edit }: {
   );
 }
 
-export function BoneControls({ rig, selected, file, stage, playing, time, pause, save, refresh }: {
+export function BoneControls({ rig, selected, file, stage, playing, time, pause, save, refresh, transformMode, setTransformMode }: {
   rig: Rig;
   selected: string;
   file: ModelFile;
@@ -45,6 +45,8 @@ export function BoneControls({ rig, selected, file, stage, playing, time, pause,
   pause: () => void;
   save: (text: string, name: string) => Promise<boolean>;
   refresh: () => void;
+  transformMode: 'translate' | 'rotate';
+  setTransformMode: (mode: 'translate' | 'rotate') => void;
 }) {
   const [notice, setNotice] = useState('');
   const picker = useRef<HTMLInputElement>(null);
@@ -72,6 +74,18 @@ export function BoneControls({ rig, selected, file, stage, playing, time, pause,
       {components && bone ? (
         <>
           <b className="bone-title" title={bone.name}>{bone.name}</b>
+          <div className="bone-transform-tools" role="group" aria-label="视口骨骼变换">
+            <button type="button" className={transformMode === 'translate' ? 'active' : ''}
+              aria-label="移动骨骼" aria-pressed={transformMode === 'translate'}
+              disabled={playing} onClick={() => setTransformMode('translate')}>
+              <Move3D size={13} />移动
+            </button>
+            <button type="button" className={transformMode === 'rotate' ? 'active' : ''}
+              aria-label="旋转骨骼" aria-pressed={transformMode === 'rotate'}
+              disabled={playing} onClick={() => setTransformMode('rotate')}>
+              <Rotate3D size={13} />旋转
+            </button>
+          </div>
           <div role="group" aria-label="局部变换">
             {fields.map(({ id, label, step }) => (
               <div className="bone-field" key={`${selected}:${id}`}>

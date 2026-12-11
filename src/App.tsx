@@ -86,6 +86,7 @@ export default function App() {
     [playing, setPlaying] = useState(false),
     [time, setTime] = useState(0),
     [, setPoseRevision] = useState(0),
+    [boneTransformMode, setBoneTransformMode] = useState<'translate' | 'rotate'>('translate'),
     [bones, setBones] = useState(false),
     [selectedBone, setSelectedBone] = useState(""),
     [strength, setStrength] = useState(0.65),
@@ -215,6 +216,7 @@ export default function App() {
     stage.current?.setBones(true);
     stage.current?.selectBone(id);
   }, []);
+  const refreshPose = useCallback(() => setPoseRevision((value) => value + 1), []);
   const appearance = useRef({ mode, grid });
   appearance.current = { mode, grid };
   const files = useMemo(
@@ -300,6 +302,7 @@ export default function App() {
       stage.current = new Stage(host.current!);
       stage.current.onTime = setTime;
       stage.current.onBonePicked = selectBone;
+      stage.current.onBoneTransformFinished = refreshPose;
     } catch (e) {
       setGpuError("三维视口初始化失败 · " + String(e));
     }
@@ -307,7 +310,7 @@ export default function App() {
       stage.current?.dispose();
       stage.current = null;
     };
-  }, [selectBone]);
+  }, [refreshPose, selectBone]);
   useEffect(() => {
     stage.current?.setAppearance(mode);
     localStorage.setItem("mode", mode);
@@ -321,6 +324,9 @@ export default function App() {
   useEffect(() => {
     stage.current?.setViewportOptions(viewportOptions);
   }, [viewportOptions]);
+  useEffect(() => {
+    stage.current?.setBoneTransformMode(boneTransformMode);
+  }, [boneTransformMode]);
   useEffect(() => {
     stage.current?.setHoveredObject(hoveredObject);
   }, [hoveredObject]);
@@ -470,7 +476,6 @@ export default function App() {
     setPlaying(false);
     setTime(0);
   };
-  const refreshPose = useCallback(() => setPoseRevision((value) => value + 1), []);
   const play = () => {
     stage.current?.play(!playing);
     setPlaying(!playing);
@@ -976,6 +981,8 @@ export default function App() {
                 setBones(v);
               }}
               selectedBone={selectedBone}
+              boneTransformMode={boneTransformMode}
+              setBoneTransformMode={setBoneTransformMode}
               playing={playing}
               time={time}
               refreshPose={refreshPose}

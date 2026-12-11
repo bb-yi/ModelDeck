@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls, type TransformControlsMode } from 'three/addons/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { inspectModel } from './inspect';
@@ -109,6 +110,8 @@ export class Stage {
   private scene = new T.Scene();
   private camera = new T.PerspectiveCamera(35, 1, 0.01, 1000);
   private controls: OrbitControls;
+  private transforms: TransformControls;
+  private transformPointerId?: number;
   private environment: T.WebGLRenderTarget;
   private hdr?: T.Texture;
   private environmentRequest = 0;
@@ -155,7 +158,9 @@ export class Stage {
   private rig?: Rig;
   private rigOverlay?: RigOverlay;
   private animation?: BoneAnimation;
+  private selectedBone = '';
   onBonePicked?: (id: string) => void;
+  onBoneTransformFinished?: () => void;
   private running = false;
   private last = 0;
   private tickAt = 0;
@@ -227,6 +232,31 @@ export class Stage {
       controls.addEventListener('change', this.updateCamera);
       return controls;
     });
+    this.transforms = new TransformControls(this.camera);
+    this.transforms.connect(this.controlArea);
+    this.transforms.setSpace('local');
+    this.transforms.setSize(0.8);
+    this.transforms.addEventListener('dragging-changed', ({ value }) => {
+      const dragging = Boolean(value);
+      if (dragging) {
+        if (this.selectedBone) this.animation?.beginTransform(this.selectedBone);
+      } else {
+        this.animation?.endTransform();
+        this.onBoneTransformFinished?.();
+      }
+      this.syncNavigationControls();
+    });
+    this.transforms.addEventListener('objectChange', () => {
+      this.transforms.object?.updateMatrix();
+    });
+    this.transforms.addEventListener('change', () => this.draw());
+    this.scene.add(this.transforms.getHelper());
+    [this.controlArea, ...this.orthoControls.map((control) => control.domElement!)].forEach((area) => {
+      area.addEventListener('pointerdown', this.prepareBoneTransform, true);
+      area.addEventListener('pointerup', this.finishBoneTransform);
+      area.addEventListener('pointercancel', this.finishBoneTransform, true);
+      area.addEventListener('lostpointercapture', this.finishBoneTransform);
+    });
     this.controls.addEventListener('change', this.updateCamera);
     this.camera.position.set(3, 2, 5);
     const room = new RoomEnvironment();
@@ -261,7 +291,7 @@ export class Stage {
   private bindBonePicking(area: HTMLDivElement, camera: T.Camera) {
     let start: { id: number; x: number; y: number } | undefined;
     area.addEventListener('pointerdown', (e) => {
-      start = this.rigOverlay?.visible && e.button === 0
+      start = this.rigOverlay?.visible && e.button === 0 && this.transforms.axis === null
         ? { id: e.pointerId, x: e.clientX, y: e.clientY }
         : undefined;
     });
@@ -271,10 +301,44 @@ export class Stage {
     area.addEventListener('pointercancel', () => { start = undefined; });
     area.addEventListener('pointerup', (e) => {
       if (e.pointerId !== start?.id) return;
+      if (this.transforms.dragging || this.transforms.axis !== null) {
+        start = undefined;
+        return;
+      }
       start = undefined;
       const id = this.rigOverlay?.pick(camera, area.getBoundingClientRect(), e.clientX, e.clientY);
       if (id) this.onBonePicked?.(id);
     });
+  }
+  private prepareBoneTransform = (event: PointerEvent) => {
+    if (!this.transforms.enabled || !this.transforms.object || event.button !== 0 || this.transformPointerId !== undefined) return;
+    const rect = this.transforms.domElement?.getBoundingClientRect();
+    if (rect?.width && rect.height) {
+      this.transforms.pointerHover({
+        x: (event.clientX - rect.left) / rect.width * 2 - 1,
+        y: -(event.clientY - rect.top) / rect.height * 2 + 1,
+        button: event.button,
+      } as unknown as PointerEvent);
+    }
+    if (this.transforms.axis === null) return;
+    this.transformPointerId = event.pointerId;
+    this.syncNavigationControls();
+  };
+  private syncNavigationControls() {
+    const enabled = !this.transforms.dragging && this.transformPointerId === undefined;
+    this.controls.enabled = enabled;
+    this.orthoControls.forEach((control) => { control.enabled = enabled; });
+    this.draw();
+  }
+  private finishBoneTransform = (event: PointerEvent) => {
+    if (this.transformPointerId !== event.pointerId) return;
+    this.endBoneDrag();
+  };
+  private endBoneDrag() {
+    if (this.transformPointerId === undefined) return;
+    this.transformPointerId = undefined;
+    this.transforms.pointerUp(null);
+    this.syncNavigationControls();
   }
   draw = () => {
     if (!this.frame)
@@ -294,7 +358,10 @@ export class Stage {
       });
   };
   clear() {
+    this.endBoneDrag();
     this.running = false;
+    this.selectedBone = '';
+    this.updateBoneTransform();
     this.hoveredObject = '';
     this.selectedObject = '';
     this.hoveredMaterial = '';
@@ -462,8 +529,19 @@ export class Stage {
     this.renderer.setScissorTest(false);
   }
   setView(view: CameraView, multi: boolean) {
+    this.endBoneDrag();
     this.multi = multi;
     this.view = view;
+    const orthographicIndex = axes.findIndex((axis) => axis.view === view);
+    const camera = !multi && orthographicIndex >= 0 ? this.orthos[orthographicIndex] : this.camera;
+    const area = !multi && orthographicIndex >= 0
+      ? this.orthoControls[orthographicIndex].domElement!
+      : this.controlArea;
+    this.transforms.camera = camera;
+    if (this.transforms.domElement !== area) {
+      this.transforms.disconnect();
+      this.transforms.connect(area);
+    }
     this.controlArea.hidden = !multi && view !== 'perspective';
     this.controlArea.classList.toggle('quarter', multi);
     this.orthoControls.forEach((control, i) => {
@@ -474,6 +552,7 @@ export class Stage {
       el.classList.toggle('full-view', !multi);
     });
     this.fitOrthos(true);
+    this.updateBoneTransform();
     this.updateCamera();
   }
   zoomBy(factor: number) {
@@ -676,22 +755,43 @@ export class Stage {
     this.draw();
   }
   setBones(on: boolean) {
+    if (!on) this.endBoneDrag();
     if (this.rigOverlay) this.rigOverlay.visible = on;
+    this.updateBoneTransform();
     this.draw();
   }
   selectBone(id: string) {
+    this.endBoneDrag();
+    this.selectedBone = this.rig?.bones.has(id) ? id : '';
     if (this.rig) this.rigOverlay?.select(id, this.rig);
+    this.updateBoneTransform();
+    this.draw();
+  }
+  private updateBoneTransform() {
+    const bone = this.rig?.bones.get(this.selectedBone);
+    if (bone && this.rigOverlay?.visible && !this.multi && !this.running) this.transforms.attach(bone.node);
+    else this.transforms.detach();
+    this.transforms.enabled = !!this.transforms.object;
+  }
+  setBoneTransformMode(mode: TransformControlsMode) {
+    this.endBoneDrag();
+    this.transforms.axis = null;
+    this.transforms.setMode(mode);
     this.draw();
   }
   selectClip(index: number) {
+    this.endBoneDrag();
     this.running = false;
     this.animation?.selectClip(index);
+    this.updateBoneTransform();
     this.onTime?.(0);
     this.draw();
   }
   play(value: boolean) {
+    if (value) this.endBoneDrag();
     this.running = !!this.animation?.hasClip && value;
     if (this.running) this.animation?.clearPreview();
+    this.updateBoneTransform();
     this.last = performance.now();
     if (!value && this.animation) this.onTime?.(this.animation.time);
     this.draw();
@@ -861,6 +961,8 @@ export class Stage {
     this.selection.dispose();
     this.observer.disconnect();
     this.controls.dispose();
+    this.transforms.dispose();
+    this.transforms.getHelper().removeFromParent();
     for (const c of this.orthoControls) {
       const el = c.domElement;
       c.dispose();

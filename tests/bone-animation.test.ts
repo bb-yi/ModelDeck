@@ -72,6 +72,39 @@ test('local pose editing deforms skin, keys survive sampling, and delete and und
   assert.equal(scale.getInterpolation(), T.InterpolateDiscrete);
 });
 
+test('viewport transforms update bone previews and undo them as one edit', () => {
+  const { root, hand, mesh } = fixture();
+  const editor = new BoneAnimation(root, inspectRig(root));
+  editor.seek(1);
+  editor.beginTransform(hand.uuid);
+  hand.position.x = 6;
+  hand.quaternion.setFromAxisAngle(new T.Vector3(0, 0, 1), Math.PI / 2);
+  hand.updateMatrix();
+  editor.endTransform();
+
+  assert.equal(editor.hasPreview(hand.uuid), true);
+  assert.equal(editor.canUndo, true);
+  assert.ok(Math.abs(editor.components(hand.uuid)!.rotation[2] - 90) < 0.001);
+  root.updateMatrixWorld(true);
+  assert.ok(mesh.getVertexPosition(0, new T.Vector3()).distanceTo(new T.Vector3(6, 1, 0)) < 0.001);
+
+  editor.undo();
+  assert.equal(hand.position.x, 2);
+  assert.equal(hand.quaternion.angleTo(new T.Quaternion()), 0);
+  assert.equal(editor.hasPreview(hand.uuid), false);
+});
+
+test('viewport transform clicks without moving do not create edits', () => {
+  const { root, hand } = fixture();
+  const editor = new BoneAnimation(root, inspectRig(root));
+  editor.seek(1);
+  editor.beginTransform(hand.uuid);
+  editor.endTransform();
+
+  assert.equal(editor.hasPreview(hand.uuid), false);
+  assert.equal(editor.canUndo, false);
+});
+
 test('drafts apply to a fresh import of the same model by bone path and clip, with atomic validation', () => {
   const source = fixture();
   const editor = new BoneAnimation(source.root, inspectRig(source.root));
