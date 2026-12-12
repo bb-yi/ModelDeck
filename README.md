@@ -1,22 +1,31 @@
 # ModelDeck
 
-Windows x64 本地 3D 模型查看器。支持 FBX、GLB、glTF、OBJ、STL 和 PLY。双击 ModelDeck.exe 后选择文件，或将模型与目录拖入窗口。点击左下角“设置 → 设为默认查看器”，即可批量关联六种格式；程序会调用 Windows 默认应用界面，并回读实际打开程序。保持 EXE 和旁边的 wwwroot、runtimes、DLL 在同一目录。
+Windows x64 本地 3D 模型查看器，基于 WinForms、WebView2、React 与 Three.js 构建。支持 FBX、GLB、glTF、OBJ、STL 和 PLY，可浏览材质与纹理，检查网格属性与 UV，并预览和编辑骨骼动画。
+
+![ModelDeck 芭蕾骨骼权重界面](docs/screenshots/modeldeck-ballet-viewer.png)
+
+## 功能
+
+- 直接打开模型文件或模型文件夹，可将模型拖入窗口。浏览资源列表和物体大纲，也可在视口中选中骨骼关节与骨段。
+- 通过材质、实体、MatCap、UV 与顶点属性着色检查模型。显示线框、背面剔除、轮廓、Cavity、UV 图层和关联贴图。
+- 检查骨骼层级和动画片段。在暂停状态下通过视口手柄移动或旋转骨骼，也可直接输入局部位移、旋转、缩放。拖动 X、Y、Z 标签可调节对应数值，按住 Shift 可精细调整。
+- 显示所选骨骼的蒙皮权重热力图。色带从蓝到红表示权重由低到高，右侧标示 0–1 范围。
+- 预览形态键和动画。对动作写入、更新、删除关键帧，可撤销修改，另存或读取 `.modeldeck-motion.json` 编辑稿。
+- 动画与骨骼编辑稿保存在模型旁边的独立 JSON 文件中，源模型保持只读。
+- 默认使用 ufbx Worker 导入 FBX，支持通过 `--assimp` 参数或 `?fbx=assimp` 页面参数使用兼容导入器。
+- 提供透视与正交视图、四视图、3D 与 UV 分屏、本地主题和视图设置。
 
 ## 构建与运行
 
-需要 .NET 10 SDK、Node.js 22.13 或更新版本。运行产物需要 .NET 10 Windows Desktop Runtime x64 和 Edge WebView2 Runtime。构建会把解码器和前端资源放进本地输出目录。
+运行已构建的应用需要 Windows x64、.NET 10 Windows Desktop Runtime 和 Microsoft Edge WebView2 Runtime。使用应用时，双击 `ModelDeck.exe` 后选择模型文件，或从资源管理器将模型拖入窗口。
 
-```powerShell
-npm ci
-npm test
-npm run build
-dotnet publish desktop/ModelDeck.csproj -c Release -o artifacts/ModelDeck
-& './artifacts/ModelDeck/ModelDeck.exe' 'D:/assets/角色.fbx'
-```
+## 操作
 
-## 浏览
-
-左右方向键翻看当前搜索结果，F 重新取景，视口获得焦点时 Tab 收起或恢复侧栏。Ctrl+O 打开文件，Ctrl+K 搜索。左键旋转、中键缩放、右键平移。背景、网格、显示模式及侧栏宽度保存在本机。缺失的资源可以从底栏查看。OBJ 的 MTL、glTF 的 BIN 及外部纹理按模型目录中的相对路径解析。点云 PLY 按点绘制。
+- `Ctrl+O` 打开模型文件。
+- `Ctrl+K` 搜索模型。
+- `F` 重新取景。
+- 视口获得焦点时按 `Tab` 收起或恢复侧栏。
+- 鼠标左键旋转、中键缩放、右键平移视口。模型同目录中的 OBJ MTL、glTF BIN 和外部纹理按相对路径加载。
 
 ## 视口与检查
 
@@ -26,11 +35,35 @@ dotnet publish desktop/ModelDeck.csproj -c Release -o artifacts/ModelDeck
 
 “视口选项”应用于单视图、四视图及 UV 分屏中的 3D 视口。背面剔除按三角面朝向工作，关掉后恢复当前着色的单双面规则。轮廓为可见网格的外边缘添加独立颜色，Cavity 可分别增强凸起和凹槽。属性可视化暂停轮廓和 Cavity，保留属性诊断色。这三项随模型切换保留至本次应用关闭。[默认参数](src/viewportOptions.ts) · [渲染实现](src/viewportEffects.ts)
 
-右上角的轴向导航可切换六个正交方向。单视图左键旋转、右键平移、滚轮缩放。四格布局保留透视、正视、右视和顶视。左栏“物体”可选中、隐藏或独显模型部件，退出独显可恢复原有可见性。顶栏“分屏 UV”打开 UV 与贴图查看器。UV 检查模式或无贴图时默认显示内置格图，也可手动切换模型贴图。选中物体会同步查看它的 UV 和关联贴图。2D 工具栏可单独调整查看方式和全局线框颜色，拖动与滚轮控制平移和缩放。
+右上角的轴向导航可切换六个正交方向。单视图左键旋转、中键缩放、右键平移。四格布局保留透视、正视、右视和顶视。左栏“物体”可选中、隐藏或独显模型部件，退出独显可恢复原有可见性。顶栏“分屏 UV”打开 UV 与贴图查看器。UV 检查模式或无贴图时默认显示内置格图，也可手动切换模型贴图。选中物体会同步查看它的 UV 和关联贴图。2D 工具栏可单独调整查看方式和全局线框颜色，拖动与滚轮控制平移和缩放。
 
 右侧“属性 → 材质”中，悬停材质可查看它覆盖的面，点击材质下的底色、法线等贴图可在 UV 与贴图面板预览。
 
-左侧“物体”大纲可展开骨架，也可直接在 3D 视图点击骨骼来选中。开启“显示骨架”并暂停动画后，在右侧选择“移动”或“旋转”，拖动视口手柄即可编辑姿势；手柄按骨骼局部轴工作，并可在右侧输入局部位移、旋转和缩放。暂停并拖动时间轴定位，修改姿势后插入或更新关键帧，可删除当前时间的键或撤销。本地另存为 `.modeldeck-motion.json` 后，重新打开原模型并在同一面板读取编辑稿。编辑稿保存已写入动作的关键帧，原模型文件保持只读。
+左侧“物体”大纲可展开骨架，也可直接点击 3D 视口中的骨骼关节点或骨段来选中。开启“显示骨架”并暂停动画后，在右侧选择“移动”或“旋转”，拖动视口手柄即可编辑姿势；手柄按骨骼局部轴工作。X、Y、Z 标签可左右拖动调整数值，按住 Shift 精细调整，也可直接输入局部位移、旋转和缩放。点击“显示骨骼权重”可按当前骨骼显示蒙皮权重热力图，颜色由蓝到红表示权重从低到高。暂停并拖动时间轴定位，修改姿势后插入或更新关键帧，可删除当前时间的键或撤销。本地另存为 `.modeldeck-motion.json` 后，重新打开原模型并在同一面板读取编辑稿。编辑稿保存已写入动作的关键帧，原模型文件保持只读。
+
+## 从源码构建
+
+安装 Node.js 22.13 或更新版本，以及 .NET 10 SDK 后，在仓库目录运行以下命令。
+
+```powershell
+npm ci
+npm test
+npm run build
+dotnet publish desktop/ModelDeck.csproj -c Release -o artifacts/ModelDeck
+& './artifacts/ModelDeck/ModelDeck.exe' 'D:/assets/角色.fbx'
+```
+
+使用旧版 FBX 解码器打开文件的命令如下。
+
+```powershell
+& './artifacts/ModelDeck/ModelDeck.exe' 'D:/assets/角色.fbx' --assimp
+```
+
+要重新编译随仓库提供的 ufbx WebAssembly Worker，需预先安装并激活 Emscripten 3.1.35，再运行 `scripts/build-ufbx.ps1`。
+
+## 代码与第三方许可
+
+本仓库未附带 ModelDeck 自有源代码的独立根许可证文件。随项目提供的 Three.js 示例解码器、ufbx、AssimpJS、Draco、HDR 环境和界面资源各有自己的许可证，随源码保存在 `licenses/` 与各 vendor 目录内。使用或再分发时请查阅各自许可证。
 
 ## 源码入口
 
@@ -38,5 +71,3 @@ dotnet publish desktop/ModelDeck.csproj -c Release -o artifacts/ModelDeck
 - [模型加载](src/assets.ts)，[视口与资源释放](src/stage.ts)，[FBX 快速与兼容转换](public/ufbx-worker.js)，[解码器构建](vendor/ufbx-decoder/README.md)
 - [Windows 文件与资源入口](desktop/ViewerWindow.cs)
 - FBX 默认使用 ufbx 快速导入。需要旧版 Assimp 导入器时可使用 `--assimp` 启动，或打开 `?fbx=assimp`。
-
-界面采用 GPT Image Playground 的主题变量，基于 shadcn/ui 的组件结构适配 Radix 和可调面板，侧栏滚动参考 Magpie。上游许可随软件放在 wwwroot/licenses。FBX 和 Draco 解码器随应用离线提供。

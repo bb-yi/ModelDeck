@@ -229,6 +229,11 @@ export class BoneAnimation {
   setComponent(id: string, field: BoneField, axis: number, value: number, gesture?: object) {
     const bone = this.rig.bones.get(id);
     if (!bone || !Number.isFinite(Math.fround(value))) return;
+    const component = ['x', 'y', 'z'][axis] as 'x' | 'y' | 'z';
+    const current = field === 'rotation'
+      ? T.MathUtils.radToDeg(bone.node.rotation[component])
+      : bone.node[field].getComponent(axis);
+    if (Math.abs(current - value) < 1e-9) return;
     this.remember(gesture);
     const before = this.previews.get(bone)?.before ?? snapshot(bone.node);
     if (field === 'rotation') {

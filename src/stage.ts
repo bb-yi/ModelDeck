@@ -159,6 +159,7 @@ export class Stage {
   private rigOverlay?: RigOverlay;
   private animation?: BoneAnimation;
   private selectedBone = '';
+  private boneWeightMode = false;
   onBonePicked?: (id: string) => void;
   onBoneTransformFinished?: () => void;
   private running = false;
@@ -360,6 +361,7 @@ export class Stage {
   clear() {
     this.endBoneDrag();
     this.running = false;
+    this.boneWeightMode = false;
     this.selectedBone = '';
     this.updateBoneTransform();
     this.hoveredObject = '';
@@ -765,19 +767,33 @@ export class Stage {
     this.selectedBone = this.rig?.bones.has(id) ? id : '';
     if (this.rig) this.rigOverlay?.select(id, this.rig);
     this.updateBoneTransform();
+    if (this.boneWeightMode) {
+      if (!this.hasBoneWeights(this.selectedBone)) this.boneWeightMode = false;
+      this.setAppearance(this.appearanceMode);
+    }
     this.draw();
   }
   private updateBoneTransform() {
     const bone = this.rig?.bones.get(this.selectedBone);
     if (bone && this.rigOverlay?.visible && !this.multi && !this.running) this.transforms.attach(bone.node);
     else this.transforms.detach();
-    this.transforms.enabled = !!this.transforms.object;
+    this.transforms.enabled = !!this.transforms.object && !this.running;
   }
   setBoneTransformMode(mode: TransformControlsMode) {
     this.endBoneDrag();
     this.transforms.axis = null;
     this.transforms.setMode(mode);
     this.draw();
+  }
+  setBoneWeightMode(enabled: boolean) {
+    this.boneWeightMode = enabled;
+    this.setAppearance(this.appearanceMode);
+  }
+  hasBoneWeights(id: string) {
+    const bone = this.rig?.bones.get(id);
+    return this.appearanceMode !== 'uv-checker' && !!bone && [...this.originals.keys()].some((mesh) => mesh instanceof T.SkinnedMesh &&
+      mesh.geometry.hasAttribute('skinWeight') && mesh.geometry.hasAttribute('skinIndex') &&
+      mesh.skeleton.bones.includes(bone.node));
   }
   selectClip(index: number) {
     this.endBoneDrag();
@@ -938,9 +954,26 @@ export class Stage {
         );
       } else mesh.material = mode === 'material' ? original : override;
     }
+    if (mode !== 'uv-checker') this.applyBoneWeights();
     if (this.viewportOptions.cullBackfaces) this.cullMaterialBackfaces();
     if (this.hoveredMaterial) this.syncHighlights();
     else this.draw();
+  }
+  private applyBoneWeights() {
+    if (!this.boneWeightMode || this.appearanceMode === 'uv-checker') return;
+    const bone = this.rig?.bones.get(this.selectedBone);
+    if (!bone) return;
+    const config: AttributeConfig = {
+      ...this.attributeConfig,
+      mode: 'custom',
+      customAttribute: 'skinWeight',
+      customChannel: 'rgb',
+    };
+    for (const mesh of this.originals.keys()) {
+      if (!(mesh instanceof T.SkinnedMesh) || !mesh.geometry.hasAttribute('skinWeight') || !mesh.geometry.hasAttribute('skinIndex')) continue;
+      const index = mesh.skeleton.bones.indexOf(bone.node);
+      mesh.material = this.attributeMaterials.getMaterial(mesh, config, this.bounds, index < 0 ? -2 : index);
+    }
   }
   setGrid(on: boolean) {
     this.grid.visible = !!this.model && on;

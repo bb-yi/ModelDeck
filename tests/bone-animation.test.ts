@@ -105,6 +105,16 @@ test('viewport transform clicks without moving do not create edits', () => {
   assert.equal(editor.canUndo, false);
 });
 
+test('setting a bone component to its current value does not create an edit', () => {
+  const { root, hand } = fixture();
+  const editor = new BoneAnimation(root, inspectRig(root));
+
+  editor.setComponent(hand.uuid, 'position', 0, hand.position.x, {});
+
+  assert.equal(editor.hasPreview(hand.uuid), false);
+  assert.equal(editor.canUndo, false);
+});
+
 test('drafts apply to a fresh import of the same model by bone path and clip, with atomic validation', () => {
   const source = fixture();
   const editor = new BoneAnimation(source.root, inspectRig(source.root));

@@ -13,6 +13,8 @@ export class RigOverlay extends T.Group {
   private activeGroup = new Set<RigBone>();
   private selectedDots: number[] = [];
   private point = new T.Vector3();
+  private from = new T.Vector3();
+  private to = new T.Vector3();
 
   constructor(rig: Rig) {
     super();
@@ -104,17 +106,36 @@ export class RigOverlay extends T.Group {
   pick(camera: T.Camera, rect: DOMRect, x: number, y: number) {
     if (!this.visible || !rect.width || !rect.height) return '';
     camera.updateMatrixWorld();
-    let id = '', nearest = 12 ** 2, depth = Infinity;
+    let id = '', nearest = 14 ** 2, depth = Infinity;
+    const consider = (bone: RigBone, distance: number, z: number) => {
+      if (distance < nearest - 0.25 || (distance <= nearest + 0.25 && z < depth)) {
+        id = bone.id;
+        nearest = distance;
+        depth = z;
+      }
+    };
     this.joints.forEach((bone, index) => {
       const p = this.point.copy(this.world[index]).project(camera);
       if (p.z < -1 || p.z > 1) return;
       const dx = (p.x + 1) * rect.width / 2 + rect.left - x;
       const dy = (1 - p.y) * rect.height / 2 + rect.top - y;
-      const distance = dx ** 2 + dy ** 2;
-      if (distance < nearest - 0.25 || (distance <= nearest + 0.25 && p.z < depth)) {
-        id = bone.id;
-        nearest = distance;
-        depth = p.z;
+      consider(bone, dx ** 2 + dy ** 2, p.z);
+    });
+    this.segments.forEach(([head, tail]) => {
+      const from = this.from.copy(this.world[head]).project(camera);
+      const to = this.to.copy(this.world[tail]).project(camera);
+      if ((from.z < -1 && to.z < -1) || (from.z > 1 && to.z > 1)) return;
+      const ax = (from.x + 1) * rect.width / 2 + rect.left;
+      const ay = (1 - from.y) * rect.height / 2 + rect.top;
+      const bx = (to.x + 1) * rect.width / 2 + rect.left;
+      const by = (1 - to.y) * rect.height / 2 + rect.top;
+      const dx = bx - ax, dy = by - ay;
+      const length = dx * dx + dy * dy;
+      const along = length ? T.MathUtils.clamp(((x - ax) * dx + (y - ay) * dy) / length, 0, 1) : 0;
+      const px = ax + dx * along, py = ay + dy * along;
+      const distance = (px - x) ** 2 + (py - y) ** 2;
+      if (distance <= 10 ** 2) {
+        consider(this.joints[tail], distance, T.MathUtils.lerp(from.z, to.z, along));
       }
     });
     return id;

@@ -114,6 +114,45 @@
   opacity: 0.42;
 }
 
+.bone-weight-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: -3px 0 8px;
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: hsl(var(--muted-foreground));
+  font-size: 10px;
+}
+
+.bone-weight-toggle.active {
+  border-color: hsl(var(--primary) / 0.45);
+  background: hsl(var(--primary) / 0.14);
+  color: hsl(var(--primary));
+}
+
+.bone-weight-toggle:disabled {
+  opacity: 0.42;
+}
+
+.bone-weight-legend {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 8px;
+  color: hsl(var(--muted-foreground));
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bone-weight-legend > div {
+  height: 7px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #14245c, #10a7d9, #3bd56e, #ffd828, #f33d2f);
+}
+
 .bone-field {
   margin-bottom: 7px;
 }
@@ -139,6 +178,21 @@
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--fill);
+}
+
+.bone-axis-scrub {
+  flex: none;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.bone-axis-scrub:hover {
+  color: hsl(var(--primary));
+}
+
+.bone-axis-scrub:active {
+  cursor: col-resize;
 }
 
 .bone-axes input {

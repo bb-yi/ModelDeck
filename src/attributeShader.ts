@@ -64,6 +64,8 @@ function buildVertexShader(opts: {
   uvItemSize: number;
   customAttr: string;
   customItemSize: number;
+  selectedBoneWeight: boolean;
+  skinIndexItemSize: number;
 }) {
   const decls: string[] = [];
   if (opts.uvAttr) {
@@ -72,6 +74,10 @@ function buildVertexShader(opts: {
   }
   if (opts.customAttr && opts.customAttr !== opts.uvAttr) {
     const snippet = attrDeclSnippet(opts.customAttr, opts.customItemSize);
+    if (snippet) decls.push(snippet);
+  }
+  if (opts.selectedBoneWeight) {
+    const snippet = attrDeclSnippet("skinIndex", opts.skinIndexItemSize);
     if (snippet) decls.push(snippet);
   }
 
@@ -99,6 +105,8 @@ varying vec3 vLocalPos;
 varying vec3 vWorldPos;
 varying vec2 vAttrUv;
 varying vec4 vCustomAttr;
+varying float vSkinBoneWeight;
+uniform float uSkinBoneIndex;
 
 void main() {
   #include <beginnormal_vertex>
@@ -138,6 +146,12 @@ void main() {
   vWorldPos = worldPos.xyz;
   vAttrUv = ${uvRead};
   vCustomAttr = ${customRead};
+  vSkinBoneWeight = 0.0;
+  ${opts.selectedBoneWeight ? `if (uSkinBoneIndex >= 0.0) {
+    for (int i = 0; i < 4; i++) {
+      if (abs(skinIndex[i] - uSkinBoneIndex) < 0.5) vSkinBoneWeight += skinWeight[i];
+    }
+  }` : ""}
 }
 `;
 }
@@ -151,6 +165,7 @@ uniform float uMissing;
 uniform float uColorScale;
 uniform float uCustomScale;
 uniform float uCustomHeatmap;
+uniform float uSkinBoneIndex;
 uniform vec3 uModelMin;
 uniform vec3 uModelSize;
 uniform vec3 uLocalMin;
@@ -167,6 +182,7 @@ varying vec3 vLocalPos;
 varying vec3 vWorldPos;
 varying vec2 vAttrUv;
 varying vec4 vCustomAttr;
+varying float vSkinBoneWeight;
 
 vec3 missingPattern() {
   vec2 cell = floor(gl_FragCoord.xy / 10.0);
@@ -240,7 +256,9 @@ void main() {
     vec4 raw = vCustomAttr * uCustomScale;
     if (uChannel == 0) {
       if (uCustomHeatmap > 0.5) {
-        outColor = weightHeatmap(raw.x + raw.y + raw.z + raw.w);
+        float weight = uSkinBoneIndex >= 0.0 ? vSkinBoneWeight
+          : uSkinBoneIndex < -1.5 ? 0.0 : raw.x + raw.y + raw.z + raw.w;
+        outColor = weightHeatmap(weight);
       } else {
         outColor = clamp(raw.rgb, 0.0, 1.0);
       }
@@ -266,6 +284,7 @@ export class AttributeMaterialManager {
     mesh: T.Mesh,
     config: AttributeConfig,
     modelBounds: T.Box3,
+    skinBoneIndex = -1,
   ): T.ShaderMaterial {
     const geom = mesh.geometry;
     const hasColor = Boolean(geom.getAttribute("color"));
@@ -305,6 +324,7 @@ export class AttributeMaterialManager {
           uColorScale: { value: 1 },
           uCustomScale: { value: 1 },
           uCustomHeatmap: { value: 0 },
+          uSkinBoneIndex: { value: -1 },
           uModelMin: { value: new T.Vector3() },
           uModelSize: { value: new T.Vector3(1, 1, 1) },
           uLocalMin: { value: new T.Vector3() },
@@ -318,6 +338,8 @@ export class AttributeMaterialManager {
           uvItemSize: uvAttrObj?.itemSize ?? 2,
           customAttr: useCustomAttr,
           customItemSize: customAttrObj?.itemSize ?? 4,
+          selectedBoneWeight: useCustomAttr === "skinWeight" && Boolean(geom.getAttribute("skinIndex")),
+          skinIndexItemSize: geom.getAttribute("skinIndex")?.itemSize ?? 4,
         }),
         fragmentShader: attributeFragmentShader,
         vertexColors: useColor,
@@ -351,6 +373,7 @@ export class AttributeMaterialManager {
       u.uMissing.value = hasCustom ? 0 : 1;
       u.uCustomScale.value = unnormalizedScale(customAttrObj);
       u.uCustomHeatmap.value = customName === "skinWeight" ? 1 : 0;
+      u.uSkinBoneIndex.value = customName === "skinWeight" ? skinBoneIndex : -1;
     }
 
     const modelSize = modelBounds.getSize(new T.Vector3());
